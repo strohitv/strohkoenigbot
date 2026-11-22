@@ -308,7 +308,7 @@ public class S3ReplayCodeLoader implements ScheduledService {
 				}
 
 				logQueuer.infoQueue(log, List.of(Target.adminTarget()), List.of(Attachment.withDefaultName(summaryMarkdownBuilder.toString())), "# Found new InkSight replay\nUrl: https://inksight.live/?match=%s", inksightData.getMatchToken());
-				logSender.sendLogsAsAttachment(log, Level.INFO, String.format("# Found new InkSight replay (NOT QUEUED)\nUrl: https://inksight.live/?match=%s", inksightData.getMatchToken()), summaryMarkdownBuilder.toString());
+//				logSender.sendLogsAsAttachment(log, Level.INFO, String.format("# Found new InkSight replay (NOT QUEUED)\nUrl: https://inksight.live/?match=%s", inksightData.getMatchToken()), summaryMarkdownBuilder.toString());
 				return true;
 			} catch (Exception ex) {
 				if (ex instanceof UnrecognizedPropertyException) {
