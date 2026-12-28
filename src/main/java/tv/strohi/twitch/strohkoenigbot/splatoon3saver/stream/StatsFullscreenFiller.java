@@ -25,11 +25,11 @@ import tv.strohi.twitch.strohkoenigbot.splatoon3saver.model.StreamData;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.inner.Player;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.inner.Stats;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.inner.Weapon;
+import tv.strohi.twitch.strohkoenigbot.utils.scheduling.RequiresNewTransactionRunner;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.ScheduledService;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.model.ScheduleRequest;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.model.TickSchedule;
 
-import javax.transaction.Transactional;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -45,6 +45,7 @@ public class StatsFullscreenFiller implements ScheduledService {
 	private final ImageService imageService;
 
 	private final ExceptionLogger exceptionLogger;
+	private final RequiresNewTransactionRunner requiresNewTransactionRunner;
 
 	private final S3SpecialWeaponWinStatsDownloader specialWeaponWinStatsDownloader;
 
@@ -67,17 +68,17 @@ public class StatsFullscreenFiller implements ScheduledService {
 	private List<OwnUsedWeaponStatsWithWeapon> ownUsedWeaponWinStatsAtStart = null;
 	private List<StageWinStatsWithRule> stageResultStatsAtStart = null;
 
-	@Transactional
 	public void run() {
 		try {
-			runNoCatch();
+			// must go through the bean: a self-invocation would ignore REQUIRES_NEW and a caught
+			// exception would leave the scheduler transaction rollback-only (UnexpectedRollbackException)
+			requiresNewTransactionRunner.run(this::runNoCatch);
 		} catch (Exception ex) {
 			exceptionLogger.logExceptionAsAttachment(log, "Exception during StatsFullscreenFiller_run", ex);
 		}
 	}
 
-	@Transactional(value = Transactional.TxType.REQUIRES_NEW)
-	public void runNoCatch() {
+	private void runNoCatch() {
 		if (twitchBotClient.getWentLiveTime() == null
 			|| loadedSplatNetObjects.getWeapons().isEmpty()
 			|| loadedSplatNetObjects.getSpecialWinCounts().isEmpty()
