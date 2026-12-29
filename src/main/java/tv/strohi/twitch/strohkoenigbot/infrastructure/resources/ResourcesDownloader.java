@@ -101,7 +101,7 @@ public class ResourcesDownloader {
 		}
 
 		try (
-			var in = new BufferedInputStream(new URL(resourceUrl).openStream());
+			var in = new BufferedInputStream(RemoteStreams.open(resourceUrl));
 			var fileOutputStream = new FileOutputStream(file.getPath())
 		) {
 			var dataBuffer = new byte[1024];

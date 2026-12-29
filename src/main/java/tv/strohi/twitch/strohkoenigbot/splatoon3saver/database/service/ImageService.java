@@ -11,13 +11,14 @@ import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.model.Image;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.repo.ImageRepository;
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.messaging.LogSender;
 import tv.strohi.twitch.strohkoenigbot.infrastructure.resources.ResourcesDownloader;
+import tv.strohi.twitch.strohkoenigbot.utils.scheduling.RequiresNewTransactionRunner;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.ScheduledService;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.model.ScheduleRequest;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.model.TickSchedule;
 
+import javax.persistence.EntityManager;
 import java.io.File;
 import java.nio.file.FileSystems;
-import java.nio.file.Paths;
 import java.util.*;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -37,6 +38,8 @@ public class ImageService implements ScheduledService {
 	private final ImageRepository imageRepository;
 	private final ResourcesDownloader resourcesDownloader;
 	private final LogSender logSender;
+	private final RequiresNewTransactionRunner requiresNewTransactionRunner;
+	private final EntityManager entityManager;
 
 	@Getter
 	@Setter
@@ -74,13 +77,13 @@ public class ImageService implements ScheduledService {
 		int failed = 0;
 
 		for (var image : notDownloadedImages) {
-			var resource = resourcesDownloader.ensureCached(image.getUrl().replace("\\u0026", "&"));
+			var resource = resourcesDownloader.ensureCached(image.getUrl().replace("\\u0026", "&"));
 
 			if (resource.isLocal()) {
 				var absolutePath = resource.getLocalPath().orElseThrow().toString();
 				var relativePath = getRelativePath(absolutePath);
 
-				var savedImage = imageRepository.save(image.toBuilder()
+				var savedImage = saveInOwnTransaction(image, image.toBuilder()
 					.filePath(relativePath.orElse(absolutePath))
 					.downloaded(true)
 					.build());
@@ -92,7 +95,7 @@ public class ImageService implements ScheduledService {
 				// download failed, skip next time
 				failed++;
 
-				var savedImage = imageRepository.save(image.toBuilder()
+				var savedImage = saveInOwnTransaction(image, image.toBuilder()
 					.failedDownloadCount(image.getFailedDownloadCount() + 1)
 					.build());
 
@@ -217,7 +220,7 @@ public class ImageService implements ScheduledService {
 			return Optional.of(image);
 		}
 
-		var resource = resourcesDownloader.ensureCached(image.getUrl().replace("\\u0026", "&"));
+		var resource = resourcesDownloader.ensureCached(image.getUrl().replace("\\u0026", "&"));
 
 //		logSender.info(log, String.format("Trying to download image: <%s>", path));
 
@@ -225,7 +228,7 @@ public class ImageService implements ScheduledService {
 			var absolutePath = resource.getLocalPath().orElseThrow().toString();
 			var relativePath = getRelativePath(absolutePath);
 
-			var savedImage = imageRepository.save(image.toBuilder()
+			var savedImage = saveInOwnTransaction(image, image.toBuilder()
 				.filePath(relativePath.orElse(absolutePath))
 				.downloaded(true)
 				.build());
@@ -235,7 +238,7 @@ public class ImageService implements ScheduledService {
 			return Optional.of(savedImage);
 		} else {
 			// download failed, skip next time
-			var savedImage = imageRepository.save(image.toBuilder()
+			var savedImage = saveInOwnTransaction(image, image.toBuilder()
 				.failedDownloadCount(image.getFailedDownloadCount() + 1)
 				.build());
 
@@ -248,5 +251,27 @@ public class ImageService implements ScheduledService {
 
 	public boolean isFailed(Image image) {
 		return !image.isDownloaded() && image.getFailedDownloadCount() > IMAGE_DOWNLOAD_MAX_FAIL_COUNT;
+	}
+
+	/**
+	 * Saves the image in its own short transaction, so the row lock is released right away instead of
+	 * staying until the caller's transaction ends. The callers download images one after another, and
+	 * battle saves of S3Downloader would otherwise wait for these locks (Derby lock timeouts after 60s).
+	 * <p>
+	 * Afterwards the caller's own image object shows the saved state, as callers keep using it.
+	 */
+	private Image saveInOwnTransaction(Image original, Image changed) {
+		var savedImage = requiresNewTransactionRunner.call(() -> imageRepository.save(changed));
+
+		if (entityManager.contains(original)) {
+			// reload instead of setting the values: a changed managed entity would be written (and locked) again
+			entityManager.refresh(original);
+		} else {
+			original.setFilePath(savedImage.getFilePath());
+			original.setDownloaded(savedImage.isDownloaded());
+			original.setFailedDownloadCount(savedImage.getFailedDownloadCount());
+		}
+
+		return savedImage;
 	}
 }

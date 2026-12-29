@@ -7,7 +7,6 @@ import java.awt.image.BufferedImage;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.URL;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Objects;
@@ -88,7 +87,7 @@ public final class CachedResource {
 			return new FileInputStream(localPath.get().toFile());
 		}
 
-		return new URL(remoteUrl).openStream();
+		return RemoteStreams.open(remoteUrl);
 	}
 
 	/**
