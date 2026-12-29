@@ -15,7 +15,7 @@ import tv.strohi.twitch.strohkoenigbot.data.model.Account;
 import tv.strohi.twitch.strohkoenigbot.data.repository.AccountRepository;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.CatalogResult;
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.messaging.ExceptionLogger;
-import tv.strohi.twitch.strohkoenigbot.splatoonapi.utils.ResourcesDownloader;
+import tv.strohi.twitch.strohkoenigbot.infrastructure.resources.ResourcesDownloader;
 import tv.strohi.twitch.strohkoenigbot.utils.DiscordChannelDecisionMaker;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.ScheduledService;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.model.CronSchedule;
@@ -137,16 +137,8 @@ public class S3EmoteSender implements ScheduledService {
 
 					var emoteImages = new ArrayList<EmoteWithImage>();
 					for (var emote : allSavedEmotes) {
-						String imageLocationString = resourcesDownloader.ensureExistsLocally(emote.getItem().getImage().getUrl(), EMOTES_PATH);
-						String path = Paths.get(imageLocationString).toString();
-
-						if (imageLocationString.startsWith("https://")) {
-							URL url = new URL(imageLocationString);
-							emoteImages.add(new EmoteWithImage(emote, ImageIO.read(url)));
-						} else {
-							var stream = new FileInputStream(Paths.get(System.getProperty("user.dir"), path).toString());
-							emoteImages.add(new EmoteWithImage(emote, ImageIO.read(stream)));
-						}
+						var image = resourcesDownloader.ensureCached(emote.getItem().getImage().getUrl(), EMOTES_PATH).readImage();
+						emoteImages.add(new EmoteWithImage(emote, image));
 					}
 
 					int columns = 3;
@@ -227,13 +219,10 @@ public class S3EmoteSender implements ScheduledService {
 
 			int index = 1;
 			for (var emote : allOwnedEmotesSoFar) {
-				String imageLocationString = resourcesDownloader.ensureExistsLocally(emote.getItem().getImage().getUrl());
-				String path = Paths.get(imageLocationString).toString();
-
-				var stream = new FileInputStream(Paths.get(System.getProperty("user.dir"), path).toString());
+				var image = resourcesDownloader.ensureCached(emote.getItem().getImage().getUrl()).readImage();
 
 				imageContainerHtmlBuilder.append(imageTemplate
-					.replace("%image%", imgToBase64String(ImageIO.read(stream)))
+					.replace("%image%", imgToBase64String(image))
 					.replace("%index%", String.format("%d", index))
 					.replace("%name%", emote.getItem().getName()));
 

@@ -10,7 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.model.Image;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.repo.ImageRepository;
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.messaging.LogSender;
-import tv.strohi.twitch.strohkoenigbot.splatoonapi.utils.ResourcesDownloader;
+import tv.strohi.twitch.strohkoenigbot.infrastructure.resources.ResourcesDownloader;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.ScheduledService;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.model.ScheduleRequest;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.model.TickSchedule;
@@ -74,11 +74,10 @@ public class ImageService implements ScheduledService {
 		int failed = 0;
 
 		for (var image : notDownloadedImages) {
-			String imageLocationString = resourcesDownloader.ensureExistsLocally(image.getUrl().replace("\\u0026", "&"));
-			String path = Paths.get(imageLocationString).toString();
+			var resource = resourcesDownloader.ensureCached(image.getUrl().replace("\\u0026", "&"));
 
-			if (!imageLocationString.startsWith("https://")) {
-				var absolutePath = Paths.get(System.getProperty("user.dir"), path).toString();
+			if (resource.isLocal()) {
+				var absolutePath = resource.getLocalPath().orElseThrow().toString();
 				var relativePath = getRelativePath(absolutePath);
 
 				var savedImage = imageRepository.save(image.toBuilder()
@@ -218,13 +217,12 @@ public class ImageService implements ScheduledService {
 			return Optional.of(image);
 		}
 
-		String imageLocationString = resourcesDownloader.ensureExistsLocally(image.getUrl().replace("\\u0026", "&"));
-		String path = Paths.get(imageLocationString).toString();
+		var resource = resourcesDownloader.ensureCached(image.getUrl().replace("\\u0026", "&"));
 
 //		logSender.info(log, String.format("Trying to download image: <%s>", path));
 
-		if (!imageLocationString.startsWith("https://")) {
-			var absolutePath = Paths.get(System.getProperty("user.dir"), path).toString();
+		if (resource.isLocal()) {
+			var absolutePath = resource.getLocalPath().orElseThrow().toString();
 			var relativePath = getRelativePath(absolutePath);
 
 			var savedImage = imageRepository.save(image.toBuilder()

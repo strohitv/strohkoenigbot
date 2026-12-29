@@ -7,7 +7,7 @@ import org.springframework.stereotype.Component;
 import tv.strohi.twitch.strohkoenigbot.data.model.Configuration;
 import tv.strohi.twitch.strohkoenigbot.data.repository.ConfigurationRepository;
 import tv.strohi.twitch.strohkoenigbot.splatoonapi.model.SplatNetMatchResult;
-import tv.strohi.twitch.strohkoenigbot.splatoonapi.utils.ResourcesDownloader;
+import tv.strohi.twitch.strohkoenigbot.infrastructure.resources.ResourcesDownloader;
 import tv.strohi.twitch.strohkoenigbot.utils.SplatoonMatchColorComponent;
 
 import java.awt.*;

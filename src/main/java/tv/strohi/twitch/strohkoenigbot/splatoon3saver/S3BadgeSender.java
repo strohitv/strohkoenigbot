@@ -16,7 +16,7 @@ import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.HistoryResult;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.inner.Badge;
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.messaging.ExceptionLogger;
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.messaging.LogSender;
-import tv.strohi.twitch.strohkoenigbot.splatoonapi.utils.ResourcesDownloader;
+import tv.strohi.twitch.strohkoenigbot.infrastructure.resources.ResourcesDownloader;
 import tv.strohi.twitch.strohkoenigbot.utils.DiscordChannelDecisionMaker;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.ScheduledService;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.model.CronSchedule;
@@ -142,16 +142,7 @@ public class S3BadgeSender implements ScheduledService {
 				if (!list.isEmpty()) {
 					var badgeImages = new ArrayList<BufferedImage>();
 					for (var badge : allOwnedBadges) {
-						String imageLocationString = resourcesDownloader.ensureExistsLocally(badge.getImage().getUrl());
-						String path = Paths.get(imageLocationString).toString();
-
-						if (imageLocationString.startsWith("https://")) {
-							URL url = new URL(imageLocationString);
-							badgeImages.add(ImageIO.read(url));
-						} else {
-							var stream = new FileInputStream(Paths.get(System.getProperty("user.dir"), path).toString());
-							badgeImages.add(ImageIO.read(stream));
-						}
+						badgeImages.add(resourcesDownloader.ensureCached(badge.getImage().getUrl()).readImage());
 					}
 
 					int columns = 10;
@@ -227,13 +218,10 @@ public class S3BadgeSender implements ScheduledService {
 
 			int index = 1;
 			for (var badge : allOwnedBadges) {
-				String imageLocationString = resourcesDownloader.ensureExistsLocally(badge.getImage().getUrl());
-				String path = Paths.get(imageLocationString).toString();
-
-				var stream = new FileInputStream(Paths.get(System.getProperty("user.dir"), path).toString());
+				var image = resourcesDownloader.ensureCached(badge.getImage().getUrl()).readImage();
 
 				imageContainerHtmlBuilder.append(imageTemplate
-					.replace("%image%", imgToBase64String(ImageIO.read(stream)))
+					.replace("%image%", imgToBase64String(image))
 					.replace("%number%", String.format("%d", index)));
 
 				index++;

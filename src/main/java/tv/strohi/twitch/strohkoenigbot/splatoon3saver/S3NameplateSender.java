@@ -11,7 +11,7 @@ import tv.strohi.twitch.strohkoenigbot.chatbot.spring.DiscordBot;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.model.player.Splatoon3Nameplate;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.repo.player.Splatoon3NameplateRepository;
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.messaging.ExceptionLogger;
-import tv.strohi.twitch.strohkoenigbot.splatoonapi.utils.ResourcesDownloader;
+import tv.strohi.twitch.strohkoenigbot.infrastructure.resources.ResourcesDownloader;
 import tv.strohi.twitch.strohkoenigbot.utils.DiscordChannelDecisionMaker;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.ScheduledService;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.model.CronSchedule;
@@ -74,16 +74,8 @@ public class S3NameplateSender implements ScheduledService {
 
 			try {
 				for (var nameplate : allNameplates) {
-					String imageLocationString = resourcesDownloader.ensureExistsLocally(nameplate.getImage().getUrl(), NAMEPLATES_PATH);
-					String path = Paths.get(imageLocationString).toString();
-
-					if (imageLocationString.startsWith("https://")) {
-						URL url = new URL(imageLocationString);
-						namePlateImages.add(new NameplateWithImage(nameplate, ImageIO.read(url)));
-					} else {
-						var stream = new FileInputStream(Paths.get(System.getProperty("user.dir"), path).toString());
-						namePlateImages.add(new NameplateWithImage(nameplate, ImageIO.read(stream)));
-					}
+					var image = resourcesDownloader.ensureCached(nameplate.getImage().getUrl(), NAMEPLATES_PATH).readImage();
+					namePlateImages.add(new NameplateWithImage(nameplate, image));
 				}
 
 				int columns = 4;

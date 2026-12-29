@@ -29,7 +29,7 @@ import tv.strohi.twitch.strohkoenigbot.data.model.Account;
 import tv.strohi.twitch.strohkoenigbot.data.model.Configuration;
 import tv.strohi.twitch.strohkoenigbot.data.repository.AccountRepository;
 import tv.strohi.twitch.strohkoenigbot.data.repository.ConfigurationRepository;
-import tv.strohi.twitch.strohkoenigbot.splatoonapi.utils.ResourcesDownloader;
+import tv.strohi.twitch.strohkoenigbot.infrastructure.resources.ResourcesDownloader;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -444,15 +444,13 @@ public class DiscordBot {
 		for (var imageUrlFullPath : imageUrls) {
 			try {
 				if (storeOnLocalDrive) {
-					var imageLocationString = resourcesDownloader.ensureExistsLocally(imageUrlFullPath);
-					var path = Paths.get(imageLocationString).toString();
-					var idStr = Paths.get(path).getFileName().toString();
+					var resource = resourcesDownloader.ensureCached(imageUrlFullPath);
+					var localPath = resource.getLocalPath();
 
-					if (imageLocationString.startsWith("https://")) {
-						URL url = new URL(imageLocationString);
-						streams.add(Attachment.fromStream(idStr, url.openStream()));
+					if (localPath.isPresent()) {
+						streams.add(Attachment.fromFile(localPath.get().toString()));
 					} else {
-						streams.add(Attachment.fromFile(Paths.get(System.getProperty("user.dir"), path).toString()));
+						streams.add(Attachment.fromStream(resource.getFileName(), resource.openStream()));
 					}
 				} else {
 					var path = Paths.get(imageUrlFullPath).toString();
