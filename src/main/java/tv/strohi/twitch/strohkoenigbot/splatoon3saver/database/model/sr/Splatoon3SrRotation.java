@@ -38,6 +38,12 @@ public class Splatoon3SrRotation {
 	@Lob
 	private String shortenedJson;
 
+	/**
+	 * true if the rotation was guessed from the Salmon Run history instead of loaded from the schedule.
+	 * A dummy rotation never overwrites a real one, a real one always replaces a dummy.
+	 */
+	private boolean dummy;
+
 	// ---
 	@ManyToOne(fetch = FetchType.LAZY)
 	@JoinColumn(name = "stage_id", nullable = false)

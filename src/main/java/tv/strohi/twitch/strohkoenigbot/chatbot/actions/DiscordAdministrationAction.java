@@ -80,6 +80,7 @@ public class DiscordAdministrationAction extends ChatAction {
 	private final S3TokenRefresher tokenRefresher;
 
 	private final S3Downloader s3Downloader;
+	private final S3FailedGameStore failedGameStore;
 	private final S3S3sRunner s3sRunner;
 	private final S3RotationSender s3RotationSender;
 	private final S3DailyStatsSender s3DailyStatsSender;
@@ -624,6 +625,14 @@ public class DiscordAdministrationAction extends ChatAction {
 				discordBot.sendPrivateMessage(Long.parseLong(args.getUserId()), "Resetting semaphore...");
 				s3Downloader.resetSemaphore();
 				discordBot.sendPrivateMessage(Long.parseLong(args.getUserId()), "Finished resetting semaphore.");
+			} else if (lowercaseMessage.startsWith("!failed games reimport")) {
+				discordBot.sendPrivateMessage(Long.parseLong(args.getUserId()), "Reimporting failed games...");
+				discordBot.sendPrivateMessage(Long.parseLong(args.getUserId()), s3Downloader.reimportFailedGames());
+			} else if (lowercaseMessage.startsWith("!failed games")) {
+				var failedGames = failedGameStore.findAll();
+				discordBot.sendPrivateMessage(Long.parseLong(args.getUserId()), failedGames.isEmpty()
+					? "There are no failed games saved on disk."
+					: S3FailedGameStore.formatSummary(failedGames));
 			} else if (lowercaseMessage.startsWith("!export games")) {
 				discordBot.sendPrivateMessage(Long.parseLong(args.getUserId()), "Exporting missed s3s entries to file...");
 				try {

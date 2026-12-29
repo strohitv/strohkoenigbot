@@ -58,8 +58,12 @@ public class DiscordBot {
 		this.resourcesDownloader = resourcesDownloader;
 	}
 
+	// null until the admins could be loaded, so a failed lookup is tried again next time
 	private List<Long> adminIds = null;
 
+	/**
+	 * @return the discord ids of all admins, empty (never null) if they could not be loaded yet
+	 */
 	public List<Long> getAdminIds() {
 		if (adminIds == null) {
 			var allAdminConfigs = configurationRepository.findAllByConfigName("DiscordBot_admin")
@@ -93,7 +97,7 @@ public class DiscordBot {
 			}
 		}
 
-		return adminIds;
+		return adminIds != null ? adminIds : List.of();
 	}
 
 	private GatewayDiscordClient gateway = null;
@@ -113,20 +117,25 @@ public class DiscordBot {
 					.retry(5)
 					.doOnError(err -> log.error("HARR HARR HARR DISCORD ERROR LOL", err))
 					.subscribe(event -> {
-						final var message = event.getMessage();
-						final var channel = getChannelOfMessageWithRetries(message);
+						try {
+							final var message = event.getMessage();
+							final var channel = getChannelOfMessageWithRetries(message);
 
-						event
-							.getMessage()
-							.getAuthor()
-							.ifPresent(author -> eventPublisher.publishEvent(
-								new DiscordMessageEvent(
-									this,
-									event,
-									channel,
-									author,
-									adminIds.contains(author.getId().asLong()))));
-					});
+							event
+								.getMessage()
+								.getAuthor()
+								.ifPresent(author -> eventPublisher.publishEvent(
+									new DiscordMessageEvent(
+										this,
+										event,
+										channel,
+										author,
+										getAdminIds().contains(author.getId().asLong()))));
+						} catch (Exception ex) {
+							// an exception thrown here would cancel the subscription and the bot would ignore all further messages
+							log.error("Could not handle a discord message", ex);
+						}
+					}, err -> log.error("Discord message subscription ended with an error, no further messages will be received", err));
 			}
 		}
 

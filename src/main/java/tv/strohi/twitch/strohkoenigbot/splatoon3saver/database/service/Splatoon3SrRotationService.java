@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
@@ -46,35 +47,48 @@ public class Splatoon3SrRotationService {
 
 		var weapons = Arrays.stream(rotation.getSetting().getWeapons()).collect(Collectors.toList());
 
-		return rotationRepository.save(
-			rotationRepository.findByModeAndStartTime(mode, rotation.getStartTimeAsInstant())
-				.orElseGet(() -> {
-					var newRotation = rotationRepository.save(
-						Splatoon3SrRotation.builder()
-							.mode(mode)
-							.startTime(rotation.getStartTimeAsInstant())
-							.endTime(rotation.getEndTimeAsInstant())
-							.stage(ensureStageExists(rotation.getSetting().getCoopStage()))
-							.weapon1(ensureWeaponExists(weapons.get(0)))
-							.weapon2(ensureWeaponExists(weapons.get(1)))
-							.weapon3(ensureWeaponExists(weapons.get(2)))
-							.weapon4(ensureWeaponExists(weapons.get(3)))
-							.boss(rotation.getSetting().getBoss() != null ? ensureBossExists(rotation.getSetting().getBoss()) : null)
-							.shortenedJson(imageService.shortenJson(writeValueAsStringHiddenException(rotation)))
-							.build());
+		var existingRotation = rotationRepository.findByModeAndStartTime(mode, rotation.getStartTimeAsInstant()).orElse(null);
 
-					log.info("Created new rotation id: {}, start time: '{}', mode: '{}'", newRotation.getId(), newRotation.getStartTime(), newRotation.getMode().getName());
+		if (existingRotation == null) {
+			var newRotation = rotationRepository.save(
+				Splatoon3SrRotation.builder()
+					.mode(mode)
+					.startTime(rotation.getStartTimeAsInstant())
+					.endTime(rotation.getEndTimeAsInstant())
+					.stage(ensureStageExists(rotation.getSetting().getCoopStage()))
+					.weapon1(ensureWeaponExists(weapons.get(0)))
+					.weapon2(ensureWeaponExists(weapons.get(1)))
+					.weapon3(ensureWeaponExists(weapons.get(2)))
+					.weapon4(ensureWeaponExists(weapons.get(3)))
+					.boss(rotation.getSetting().getBoss() != null ? ensureBossExists(rotation.getSetting().getBoss()) : null)
+					.shortenedJson(imageService.shortenJson(writeValueAsStringHiddenException(rotation)))
+					.dummy(false)
+					.build());
 
-					return newRotation;
-				})
-				.toBuilder()
-				.stage(ensureStageExists(rotation.getSetting().getCoopStage()))
-				.weapon1(ensureWeaponExists(weapons.get(0)))
-				.weapon2(ensureWeaponExists(weapons.get(1)))
-				.weapon3(ensureWeaponExists(weapons.get(2)))
-				.weapon4(ensureWeaponExists(weapons.get(3)))
-				.build()
-		);
+			log.info("Created new rotation id: {}, start time: '{}', mode: '{}'", newRotation.getId(), newRotation.getStartTime(), newRotation.getMode().getName());
+
+			return newRotation;
+		}
+
+		var updatedRotation = existingRotation.toBuilder()
+			.stage(ensureStageExists(rotation.getSetting().getCoopStage()))
+			.weapon1(ensureWeaponExists(weapons.get(0)))
+			.weapon2(ensureWeaponExists(weapons.get(1)))
+			.weapon3(ensureWeaponExists(weapons.get(2)))
+			.weapon4(ensureWeaponExists(weapons.get(3)));
+
+		if (existingRotation.isDummy()) {
+			// the schedule replaces everything the dummy only guessed from the salmon run history
+			updatedRotation
+				.endTime(rotation.getEndTimeAsInstant())
+				.boss(rotation.getSetting().getBoss() != null ? ensureBossExists(rotation.getSetting().getBoss()) : existingRotation.getBoss())
+				.shortenedJson(imageService.shortenJson(writeValueAsStringHiddenException(rotation)))
+				.dummy(false);
+
+			log.info("Replaced dummy rotation id: {}, start time: '{}', mode: '{}' with the real one from the schedule", existingRotation.getId(), existingRotation.getStartTime(), mode.getName());
+		}
+
+		return rotationRepository.save(updatedRotation.build());
 	}
 
 	@Transactional
@@ -83,6 +97,12 @@ public class Splatoon3SrRotationService {
 			.orElse(null);
 
 		if (mode == null || mode.getApiMode().contains("PRIVATE")) return null;
+
+		var existingRotation = rotationRepository.findByModeAndStartTime(mode, rotation.getStartTimeAsInstant()).orElse(null);
+		if (existingRotation != null && !existingRotation.isDummy()) {
+			// a real rotation from the schedule is never overwritten with data guessed from the history
+			return existingRotation;
+		}
 
 		var weapons = Arrays.stream(rotation.getHistoryDetails().getNodes())
 			.map(BattleResults.HistoryGroupMatch::getWeapons)
@@ -113,7 +133,7 @@ public class Splatoon3SrRotationService {
 			.orElse(null);
 
 		return rotationRepository.save(
-			rotationRepository.findByModeAndStartTime(mode, rotation.getStartTimeAsInstant())
+			Optional.ofNullable(existingRotation)
 				.orElseGet(() -> {
 					var newRotation = rotationRepository.save(
 						Splatoon3SrRotation.builder()
@@ -127,6 +147,7 @@ public class Splatoon3SrRotationService {
 							.weapon4(ensureWeaponExists(weapons.get(3)))
 							.boss(tryChooseBoss(boss, rotation.getStartTimeAsInstant()))
 							.shortenedJson(imageService.shortenJson(writeValueAsStringHiddenException(rotation)))
+							.dummy(true)
 							.build());
 
 					log.info("Created new dummy rotation id: {}, start time: '{}', mode: '{}'", newRotation.getId(), newRotation.getStartTime(), newRotation.getMode().getName());

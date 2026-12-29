@@ -1,6 +1,7 @@
 package tv.strohi.twitch.strohkoenigbot.splatoon3saver;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import lombok.Getter;
@@ -26,6 +27,7 @@ import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.service.Splatoon3
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.BattleResult;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.BattleResults;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.ConfigFile;
+import tv.strohi.twitch.strohkoenigbot.splatoon3saver.S3FailedGameStore.GameKind;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.RequiresNewTransactionRunner;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.ScheduledService;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.model.CronSchedule;
@@ -43,7 +45,10 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.*;
+import java.time.format.DateTimeParseException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static java.util.stream.Collectors.groupingBy;
@@ -86,6 +91,16 @@ public class S3Downloader implements ScheduledService {
 	// A flag instead of a Semaphore: resetting it while a run is still going (e.g. after a scheduler
 	// timeout) and that run releasing it afterwards must not allow two downloads at the same time.
 	private final AtomicBoolean downloadRunning = new AtomicBoolean(false);
+
+	// api ids of battles / shifts whose import failure was already sent to Discord
+	private final Set<String> reportedFailedGameIds = ConcurrentHashMap.newKeySet();
+	// limits Discord messages when SplatNet fails for many games at once (e.g. rate limit mid-run)
+	private static final int MAX_FAILURE_REPORTS_PER_RUN = 5;
+	private int failureReportsThisRun = 0;
+
+	// a game that fails while it is one of the oldest of its SplatNet list gets saved to disk
+	private static final int OLDEST_GAMES_TO_SAVE_ON_FAILURE = 10;
+	private final S3FailedGameStore failedGameStore;
 
 //	private boolean shouldExportStreamStatisticsHtml = false;
 
@@ -265,6 +280,7 @@ public class S3Downloader implements ScheduledService {
 //	}
 
 	private void importResultsFromS3Api() {
+		failureReportsThisRun = 0;
 		var accounts = accountRepository.findByEnableSplatoon3(true);
 
 		for (var account : accounts) {
@@ -319,54 +335,364 @@ public class S3Downloader implements ScheduledService {
 	}
 
 	private Map<Splatoon3VsMode, List<Splatoon3VsResult>> importVsResultsOfAccountFromS3Api(Account account) {
-		return S3RequestKey.getOnlineBattles().stream()
-			.flatMap(requestKey -> {
-				var gameListResponse = requestSender.queryS3Api(account, requestKey);
-				return streamResults(parseBattleResultsSneakyThrow(gameListResponse));
-			})
-			.flatMap(hgn -> Arrays.stream(hgn.getHistoryDetails().getNodes()))
+		// load every list completely first, to know which battles are about to drop out of it
+		var listedBattles = new ArrayList<BattleResults.HistoryGroupMatch>();
+		var oldestBattleIds = new HashSet<String>();
+		for (var requestKey : S3RequestKey.getOnlineBattles()) {
+			var gameListResponse = requestSender.queryS3Api(account, requestKey);
+			var battlesOfList = streamResults(parseBattleResultsSneakyThrow(gameListResponse))
+				.flatMap(hgn -> Arrays.stream(hgn.getHistoryDetails().getNodes()))
+				.collect(Collectors.toList());
+
+			oldestBattleIds.addAll(findOldestGameIds(battlesOfList, OLDEST_GAMES_TO_SAVE_ON_FAILURE));
+			listedBattles.addAll(battlesOfList);
+		}
+
+		var context = new ImportContext(account, GameKind.VS_BATTLE, oldestBattleIds, Map.of());
+
+		return listedBattles.stream()
 			.filter(vsResultService::notFound)
-			.map(hgn -> {
-				var matchJson = requestSender.queryS3Api(account, S3RequestKey.GameDetail, "vsResultId", hgn.getId());
-				var parsed = parseSingleResultSneakyThrow(matchJson);
-				parsed.setJsonSave(matchJson);
-				return parsed;
-			})
+			// a battle that fails is skipped and retried on the next download, the others still get imported
+			.map(hgn -> loadGameDetailOrNull(context, hgn.getId()))
+			.filter(Objects::nonNull)
 			.sorted(Comparator.comparing(parsed -> parsed.getData().getVsHistoryDetail().getPlayedTimeAsInstant()))
-			.map(parsed -> requiresNewTransactionRunner.call(() -> {
-				var result = vsResultService.ensureResultExists(parsed.getData().getVsHistoryDetail(), parsed.getJsonSave());
-				// grouped by mode below, after this transaction has ended
-				Hibernate.initialize(result.getMode());
-				return result;
-			}))
+			.map(parsed -> saveVsResultOrNull(context, parsed))
+			.filter(Objects::nonNull)
 			.collect(groupingBy(Splatoon3VsResult::getMode));
+	}
+
+	private Splatoon3VsResult saveVsResultOrNull(ImportContext context, BattleResult parsed) {
+		var game = parsed.getData().getVsHistoryDetail();
+
+		try {
+			var result = requiresNewTransactionRunner.call(() -> {
+				var savedResult = vsResultService.ensureResultExists(game, parsed.getJsonSave());
+				// grouped by mode afterwards, when this transaction has already ended
+				Hibernate.initialize(savedResult.getMode());
+				return savedResult;
+			});
+
+			markImported(GameKind.VS_BATTLE, game.getId());
+			return result;
+		} catch (Exception ex) {
+			handleFailedGame(context, game.getId(), parsed.getJsonSave(), ex);
+			return null;
+		}
 	}
 
 	private Map<Splatoon3SrMode, List<Splatoon3SrResult>> importSrResultsOfAccountFromS3Api(Account account) {
 		String gameListResponse = requestSender.queryS3Api(account, S3RequestKey.Salmon);
 
-		return streamResults(parseBattleResultsSneakyThrow(gameListResponse))
-			// own transaction as well: if the outer transaction created the rotation, its locks would
-			// block the per-shift transaction below, which searches the rotation table
-			.peek(rotation -> requiresNewTransactionRunner.call(() -> srRotationService.ensureDummyRotationExists(rotation)))
-			.flatMap(hgn -> Arrays.stream(hgn.getHistoryDetails().getNodes()))
+		// load the list completely first, to know which shifts are about to drop out of it
+		var historyGroupOfShift = new HashMap<String, BattleResults.HistoryGroupsNodes>();
+		var listedShifts = streamResults(parseBattleResultsSneakyThrow(gameListResponse))
+			.peek(this::ensureSrRotationExists)
+			.flatMap(group -> Arrays.stream(group.getHistoryDetails().getNodes())
+				.peek(shift -> historyGroupOfShift.put(shift.getId(), group)))
+			.collect(Collectors.toList());
+
+		var context = new ImportContext(account, GameKind.SALMON_RUN_SHIFT, findOldestGameIds(listedShifts, OLDEST_GAMES_TO_SAVE_ON_FAILURE), historyGroupOfShift);
+
+		return listedShifts.stream()
 			.filter(srResultService::notFound)
-			.map(hgn -> {
-				String matchJson = requestSender.queryS3Api(account, S3RequestKey.SalmonDetail, "coopHistoryDetailId", hgn.getId());
-				var parsed = parseSingleResultSneakyThrow(matchJson);
-				parsed.setJsonSave(matchJson);
-				return parsed;
-			})
+			// a shift that fails is skipped and retried on the next download, the others still get imported
+			.map(hgn -> loadGameDetailOrNull(context, hgn.getId()))
+			.filter(Objects::nonNull)
 			.sorted(Comparator.comparing(parsed -> parsed.getData().getCoopHistoryDetail().getPlayedTimeAsInstant()))
-			.map(parsed -> requiresNewTransactionRunner.call(() -> {
-				var result = srResultService.ensureResultExists(parsed.getData().getCoopHistoryDetail(), parsed.getJsonSave());
-				// grouped by mode below, after this transaction has ended (rotation.mode is lazy)
-				if (result.getRotation() != null) {
-					Hibernate.initialize(result.getRotation().getMode());
+			.map(parsed -> saveSrResultOrNull(context, parsed))
+			.filter(Objects::nonNull)
+			// the result's own mode: private shifts have no rotation
+			.collect(groupingBy(Splatoon3SrResult::getMode));
+	}
+
+	private void ensureSrRotationExists(BattleResults.HistoryGroupsNodes rotation) {
+		try {
+			// own transaction as well: if the outer transaction created the rotation, its locks would
+			// block the per-shift transactions, which search the rotation table
+			requiresNewTransactionRunner.call(() -> srRotationService.ensureDummyRotationExists(rotation));
+		} catch (Exception ex) {
+			// its shifts will fail to import, get reported and retried on the next download
+			log.warn("Could not create the Salmon Run rotation of a history group", ex);
+		}
+	}
+
+	private Splatoon3SrResult saveSrResultOrNull(ImportContext context, BattleResult parsed) {
+		var shift = parsed.getData().getCoopHistoryDetail();
+
+		try {
+			var result = requiresNewTransactionRunner.call(() -> {
+				var savedResult = srResultService.ensureResultExists(shift, parsed.getJsonSave());
+				// grouped by mode afterwards, when this transaction has already ended
+				Hibernate.initialize(savedResult.getMode());
+				return savedResult;
+			});
+
+			markImported(GameKind.SALMON_RUN_SHIFT, shift.getId());
+			return result;
+		} catch (Exception ex) {
+			handleFailedGame(context, shift.getId(), parsed.getJsonSave(), ex);
+			return null;
+		}
+	}
+
+	/**
+	 * @return the parsed game, or null if it could not be loaded (reported, retried on the next download)
+	 */
+	private BattleResult loadGameDetailOrNull(ImportContext context, String apiId) {
+		String json = null;
+
+		try {
+			json = requestSender.queryS3Api(context.getAccount(), context.getKind().getDetailRequestKey(), context.getKind().getDetailIdVariable(), apiId);
+			var parsed = parseGameDetail(context.getKind(), apiId, json);
+			parsed.setJsonSave(json);
+			return parsed;
+		} catch (Exception ex) {
+			handleFailedGame(context, apiId, json, ex);
+			return null;
+		}
+	}
+
+	/**
+	 * @throws IllegalStateException if the json does not contain the expected game detail
+	 */
+	private BattleResult parseGameDetail(GameKind kind, String apiId, String json) {
+		var parsed = parseSingleResultSneakyThrow(json);
+		checkGameDetail(kind, apiId, parsed);
+		return parsed;
+	}
+
+	/**
+	 * @throws IllegalStateException if the detail is missing or has no valid played time: the games get
+	 *                               sorted by it, and one broken game must not stop the whole import
+	 */
+	static void checkGameDetail(GameKind kind, String apiId, BattleResult parsed) {
+		var data = parsed != null ? parsed.getData() : null;
+		var playedTime = data == null
+			? null
+			: kind == GameKind.VS_BATTLE
+			? (data.getVsHistoryDetail() != null ? data.getVsHistoryDetail().getPlayedTime() : null)
+			: (data.getCoopHistoryDetail() != null ? data.getCoopHistoryDetail().getPlayedTime() : null);
+
+		var hasDetail = data != null && (kind == GameKind.VS_BATTLE
+			? data.getVsHistoryDetail() != null
+			: data.getCoopHistoryDetail() != null);
+
+		if (!hasDetail) {
+			throw new IllegalStateException(String.format("SplatNet returned no %s data for '%s'", kind.getDisplayName(), apiId));
+		}
+
+		try {
+			Instant.parse(Objects.requireNonNull(playedTime));
+		} catch (NullPointerException | DateTimeParseException e) {
+			throw new IllegalStateException(String.format("SplatNet returned no valid played time for %s '%s': '%s'", kind.getDisplayName(), apiId, playedTime), e);
+		}
+	}
+
+	/**
+	 * Reports the failure. If the game is one of the oldest of its SplatNet list, it gets saved to disk,
+	 * because SplatNet will soon stop listing it and it would be lost.
+	 *
+	 * @param json the game detail response, or null if it could not be loaded
+	 */
+	private void handleFailedGame(ImportContext context, String apiId, String json, Exception ex) {
+		var kind = context.getKind();
+		reportSkippedGame(kind.getDisplayName(), apiId, ex);
+
+		if (!context.isOldestGame(apiId)) {
+			return;
+		}
+
+		try {
+			var rotationJson = context.getHistoryGroup(apiId)
+				.map(S3Downloader::writeHistoryGroupOrNull)
+				.orElse(null);
+			var savedGame = failedGameStore.recordFailure(kind, apiId, context.getAccount().getId(), json, rotationJson, ex);
+
+			if (savedGame.getFailCount() == 1) {
+				logQueuer.infoQueue(log,
+					"Saved %s `%s` to disk because it could not be imported and SplatNet will stop listing it soon. Use `!failed games reimport` to try again.",
+					kind.getDisplayName(), apiId);
+			}
+		} catch (Exception saveEx) {
+			exceptionLogger.logExceptionAsAttachment(log,
+				String.format("Could not save failed %s `%s` to disk, it will be lost once SplatNet stops listing it!", kind.getDisplayName(), apiId),
+				saveEx);
+		}
+	}
+
+	private void markImported(GameKind kind, String apiId) {
+		reportedFailedGameIds.remove(apiId);
+
+		if (failedGameStore.remove(apiId)) {
+			logQueuer.infoQueue(log, "Imported %s `%s`, which had been saved to disk after failing before.", kind.getDisplayName(), apiId);
+		}
+	}
+
+	/**
+	 * @return ids of the {@code count} oldest games of one SplatNet history list, by played time.
+	 * If a played time is missing, the list order (newest first) is used instead.
+	 */
+	static Set<String> findOldestGameIds(List<BattleResults.HistoryGroupMatch> gamesOfList, int count) {
+		var playedTimes = new HashMap<BattleResults.HistoryGroupMatch, Instant>();
+		gamesOfList.forEach(game -> playedTimes.put(game, parsePlayedTimeOrNull(game)));
+
+		List<BattleResults.HistoryGroupMatch> oldestFirst;
+		if (playedTimes.values().stream().allMatch(Objects::nonNull)) {
+			oldestFirst = gamesOfList.stream()
+				.sorted(Comparator.comparing(playedTimes::get))
+				.collect(Collectors.toList());
+		} else {
+			oldestFirst = new ArrayList<>(gamesOfList);
+			Collections.reverse(oldestFirst);
+		}
+
+		return oldestFirst.stream()
+			.limit(count)
+			.map(BattleResults.HistoryGroupMatch::getId)
+			.collect(Collectors.toSet());
+	}
+
+	private static Instant parsePlayedTimeOrNull(BattleResults.HistoryGroupMatch game) {
+		try {
+			return game.getPlayedTime() != null ? Instant.parse(game.getPlayedTime()) : null;
+		} catch (DateTimeParseException e) {
+			return null;
+		}
+	}
+
+	/**
+	 * Tries to import all games that were saved to disk after failing.
+	 *
+	 * @return a summary for the admin
+	 */
+	public String reimportFailedGames() {
+		if (!downloadRunning.compareAndSet(false, true)) {
+			return "A download is running right now, please try again in a minute.";
+		}
+
+		try {
+			var failedGames = failedGameStore.findAll();
+			if (failedGames.isEmpty()) {
+				return "There are no failed games saved on disk.";
+			}
+
+			var importedCount = 0;
+			var stillFailing = new ArrayList<S3FailedGameStore.FailedGame>();
+
+			for (var failedGame : failedGames) {
+				var kind = failedGame.getKind();
+				var json = failedGame.getJson();
+
+				try {
+					if (json == null) {
+						// the detail could not be loaded before, SplatNet might still return it
+						var account = accountRepository.findById(failedGame.getAccountId())
+							.orElseThrow(() -> new IllegalStateException(String.format("account %d does not exist anymore", failedGame.getAccountId())));
+						json = requestSender.queryS3Api(account, kind.getDetailRequestKey(), kind.getDetailIdVariable(), failedGame.getApiId());
+					}
+
+					var parsed = parseGameDetail(kind, failedGame.getApiId(), json);
+
+					if (kind == GameKind.SALMON_RUN_SHIFT && failedGame.getRotationJson() != null) {
+						// the shift can only be saved if its rotation exists, recreate it like the normal download does
+						var historyGroup = readHistoryGroup(failedGame.getRotationJson());
+						requiresNewTransactionRunner.call(() -> srRotationService.ensureDummyRotationExists(historyGroup));
+					}
+
+					var finalJson = json;
+					requiresNewTransactionRunner.run(() -> {
+						if (kind == GameKind.VS_BATTLE) {
+							vsResultService.ensureResultExists(parsed.getData().getVsHistoryDetail(), finalJson);
+						} else {
+							srResultService.ensureResultExists(parsed.getData().getCoopHistoryDetail(), finalJson);
+						}
+					});
+
+					reportedFailedGameIds.remove(failedGame.getApiId());
+					failedGameStore.remove(failedGame.getApiId());
+					importedCount++;
+				} catch (Exception ex) {
+					log.warn("Reimport of failed {} '{}' failed again", kind.getDisplayName(), failedGame.getApiId(), ex);
+
+					try {
+						stillFailing.add(failedGameStore.recordFailure(kind, failedGame.getApiId(), failedGame.getAccountId(), json, null, ex));
+					} catch (Exception saveEx) {
+						log.error("Could not update failed {} '{}' on disk", kind.getDisplayName(), failedGame.getApiId(), saveEx);
+						stillFailing.add(failedGame);
+					}
 				}
-				return result;
-			}))
-			.collect(groupingBy(res -> res.getRotation().getMode()));
+			}
+
+			var summary = String.format("Reimported **%d** of **%d** failed games.", importedCount, failedGames.size());
+			return stillFailing.isEmpty()
+				? summary
+				: String.format("%s\n%s", summary, S3FailedGameStore.formatSummary(stillFailing));
+		} finally {
+			downloadRunning.set(false);
+		}
+	}
+
+	// lenient: several SplatNet model classes don't ignore unknown fields, a re-read must not fail on them
+	private static final ObjectMapper HISTORY_GROUP_MAPPER = new ObjectMapper()
+		.registerModule(new JavaTimeModule())
+		.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+
+	static String writeHistoryGroupOrNull(BattleResults.HistoryGroupsNodes historyGroup) {
+		try {
+			return HISTORY_GROUP_MAPPER.writeValueAsString(historyGroup);
+		} catch (JsonProcessingException e) {
+			log.error("could not write a Salmon Run history group as json", e);
+			return null;
+		}
+	}
+
+	static BattleResults.HistoryGroupsNodes readHistoryGroup(String json) throws JsonProcessingException {
+		return HISTORY_GROUP_MAPPER.readValue(json, BattleResults.HistoryGroupsNodes.class);
+	}
+
+	private static final class ImportContext {
+		private final Account account;
+		private final GameKind kind;
+		private final Set<String> oldestGameIds;
+		private final Map<String, BattleResults.HistoryGroupsNodes> historyGroupOfGame;
+
+		private ImportContext(Account account, GameKind kind, Set<String> oldestGameIds, Map<String, BattleResults.HistoryGroupsNodes> historyGroupOfGame) {
+			this.account = account;
+			this.kind = kind;
+			this.oldestGameIds = oldestGameIds;
+			this.historyGroupOfGame = historyGroupOfGame;
+		}
+
+		Optional<BattleResults.HistoryGroupsNodes> getHistoryGroup(String apiId) {
+			return Optional.ofNullable(historyGroupOfGame.get(apiId));
+		}
+
+		Account getAccount() {
+			return account;
+		}
+
+		GameKind getKind() {
+			return kind;
+		}
+
+		boolean isOldestGame(String apiId) {
+			return oldestGameIds.contains(apiId);
+		}
+	}
+
+	/**
+	 * Sends the first failure of a game to Discord. If the same game keeps failing on every download,
+	 * the repeats only go to the log.
+	 */
+	private void reportSkippedGame(String kind, String apiId, Exception ex) {
+		if (failureReportsThisRun < MAX_FAILURE_REPORTS_PER_RUN && reportedFailedGameIds.add(apiId)) {
+			failureReportsThisRun++;
+			exceptionLogger.logExceptionAsAttachment(log,
+				String.format("Could not import %s `%s`, skipped it. It will be retried on every download, further failures of it only go to the log.", kind, apiId),
+				ex);
+		} else {
+			log.warn("Could not import {} '{}' again, skipped it", kind, apiId, ex);
+		}
 	}
 
 	private BattleResults parseBattleResultsSneakyThrow(String gameList) {

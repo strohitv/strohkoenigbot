@@ -89,6 +89,8 @@ public class S3DailyStatsSender implements ScheduledService {
 
 	private final FrontendController frontendController;
 
+	private final S3FailedGameStore failedGameStore;
+
 	private final List<String> ignoredVsStages = List.of("", "Random", "Grand Splatlands Bowl");
 
 	@Override
@@ -193,6 +195,11 @@ public class S3DailyStatsSender implements ScheduledService {
 			.reduce((a, b) -> String.format("%s\n%s", a, b))
 			.orElse("- **no requests** were made!!");
 		discordBot.sendPrivateMessage(account.getDiscordId(), String.format("These requests to the sendou overlay were made:\n%s", requestedSendouOverlays));
+
+		var failedGames = failedGameStore.findAll();
+		if (!failedGames.isEmpty()) {
+			discordBot.sendPrivateMessage(account.getDiscordId(), S3FailedGameStore.formatSummary(failedGames));
+		}
 
 		var useNewWay = configurationRepository.findAllByConfigName("s3UseDatabase").stream()
 			.map(c -> "true".equalsIgnoreCase(c.getConfigValue()))
