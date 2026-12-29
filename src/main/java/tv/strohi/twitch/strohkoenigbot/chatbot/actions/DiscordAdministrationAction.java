@@ -404,7 +404,7 @@ public class DiscordAdministrationAction extends ChatAction {
 					builder.append("\n\nList of all users:");
 
 					for (Account account : allUsers) {
-						builder.append("\n- id: **").append(account.getId()).append("** - name: **").append(discordBot.searchUsername(account.getDiscordId())).append("**");
+						builder.append("\n- id: **").append(account.getId()).append("** - name: **").append(discordBot.searchUsername(account.getDiscordId()).orElse("unknown")).append("**");
 					}
 				}
 

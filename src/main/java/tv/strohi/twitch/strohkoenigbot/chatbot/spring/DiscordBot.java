@@ -5,6 +5,7 @@ import discord4j.core.DiscordClient;
 import discord4j.core.GatewayDiscordClient;
 import discord4j.core.event.domain.message.MessageCreateEvent;
 import discord4j.core.object.entity.Guild;
+import discord4j.core.object.entity.Member;
 import discord4j.core.object.entity.Message;
 import discord4j.core.object.entity.channel.GuildChannel;
 import discord4j.core.object.entity.channel.MessageChannel;
@@ -212,33 +213,60 @@ public class DiscordBot {
 	}
 
 	public Optional<String> searchUsername(long id) {
-		if (getGateway() == null) {
+		return loadMembersOfAllServers().stream()
+			.filter(m -> m.getId().asLong() == id)
+			.map(DiscordBot::formatUsername)
+			.findFirst();
+	}
+
+	/**
+	 * Loads the names of all members of all servers this bot is part of, mapped by their discord id.
+	 * <p>
+	 * Unlike {@link #searchUsername(long)}, this tells "Discord could not be queried" (empty Optional)
+	 * apart from "user is not on any server" (id missing from the map).
+	 */
+	public Optional<Map<Long, String>> loadAllMemberNames() {
+		try {
+			var members = loadMembersOfAllServers();
+
+			// the bot itself is a member of every server it is in, so an empty result means the lookup failed
+			if (members.isEmpty()) {
+				return Optional.empty();
+			}
+
+			return Optional.of(members.stream()
+				.collect(Collectors.toMap(m -> m.getId().asLong(), DiscordBot::formatUsername, (first, second) -> first)));
+		} catch (Exception ex) {
+			log.warn("Could not load the discord members of all servers", ex);
 			return Optional.empty();
+		}
+	}
+
+	private List<Member> loadMembersOfAllServers() {
+		if (getGateway() == null) {
+			return List.of();
 		}
 
 		var guilds = getGateway().getGuilds().collectList().retry(5).onErrorResume(e -> Mono.empty()).block();
-		if (guilds != null && !guilds.isEmpty()) {
-			var allMembersOfAllServers = guilds.stream()
-				.map(g -> g.getMembers(EntityRetrievalStrategy.REST).retry(5).collectList().block())
-				.filter(Objects::nonNull)
-				.flatMap(Collection::stream)
-				.collect(Collectors.toList());
-
-			return allMembersOfAllServers.stream()
-				.filter(m -> m.getId().asLong() == id)
-				.map(m -> {
-					var discriminator = m.getMemberData().user().discriminator();
-
-					if (discriminator == null || discriminator.isBlank() || discriminator.equals("0")) {
-						return m.getMemberData().user().username();
-					} else {
-						return String.format("%s#%s", m.getMemberData().user().username(), discriminator);
-					}
-				})
-				.findFirst();
+		if (guilds == null || guilds.isEmpty()) {
+			return List.of();
 		}
 
-		return Optional.empty();
+		return guilds.stream()
+			.map(g -> g.getMembers(EntityRetrievalStrategy.REST).retry(5).collectList().block())
+			.filter(Objects::nonNull)
+			.flatMap(Collection::stream)
+			.collect(Collectors.toList());
+	}
+
+	private static String formatUsername(Member member) {
+		var discriminator = member.getMemberData().user().discriminator();
+
+		if (discriminator == null || discriminator.isBlank() || discriminator.equals("0")) {
+			return member.getMemberData().user().username();
+		} else {
+			return String.format("%s#%s", member.getMemberData().user().username(), discriminator);
+		}
 	}
 
 	public boolean sendServerMessageWithImageUrls(String channelName, String message, String... imageUrls) {
