@@ -71,8 +71,9 @@ public class StatsFullscreenFiller implements ScheduledService {
 	public void run() {
 		try {
 			// must go through the bean: a self-invocation would ignore REQUIRES_NEW and a caught
-			// exception would leave the scheduler transaction rollback-only (UnexpectedRollbackException)
-			requiresNewTransactionRunner.run(this::runNoCatch);
+			// exception would leave the scheduler transaction rollback-only (UnexpectedRollbackException).
+			// read uncommitted: don't wait for S3Downloader's row locks (Derby lock timeouts after 60s)
+			requiresNewTransactionRunner.runReadUncommitted(this::runNoCatch);
 		} catch (Exception ex) {
 			exceptionLogger.logExceptionAsAttachment(log, "Exception during StatsFullscreenFiller_run", ex);
 		}
