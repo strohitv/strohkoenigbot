@@ -15,6 +15,7 @@ import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.model.Image;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.model.vs.*;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.repo.player.Splatoon3BadgeRepository;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.repo.vs.*;
+import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.repo.vs.model.OwnUsedWeaponStats;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.repo.vs.model.OwnUsedWeaponStatsWithWeapon;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.repo.vs.model.SpecialWinCount;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.repo.vs.model.StageWinStatsWithRule;
@@ -67,6 +68,13 @@ public class StatsFullscreenFiller implements ScheduledService {
 	private List<SpecialWinCount> specialWinStatsAtStreamStart = null;
 	private List<OwnUsedWeaponStatsWithWeapon> ownUsedWeaponWinStatsAtStart = null;
 	private List<StageWinStatsWithRule> stageResultStatsAtStart = null;
+
+	// The all-time win/lose stats of the own weapon and sub weapon scan every battle ever played and
+	// only change when a new battle is saved. They're loaded once per newest battle instead of on every
+	// run, so the overlay rarely collides with S3Downloader's locks (Derby lock timeouts after 60s).
+	private Long weaponStatsLoadedForResultId = null;
+	private List<OwnUsedWeaponStats> weaponResultStatsOfLastGame = List.of();
+	private List<OwnUsedWeaponStatsWithWeapon> subWeaponResultStatsOfLastGame = List.of();
 
 	public void run() {
 		try {
@@ -173,7 +181,17 @@ public class StatsFullscreenFiller implements ScheduledService {
 			.orElse(parsedOriginalResult.getData().getVsHistoryDetail().getPlayer());
 
 		var allXPowers = loadedSplatNetObjects.getXPowers().orElse(new S3XPowerDownloader.Powers(null, null, null, null));
-		var allWeaponResultStats = weaponRepository.getWeaponResultStats(ownPlayer.getWeapon().getId());
+		if (!Objects.equals(weaponStatsLoadedForResultId, lastGame.getId())) {
+			var loadedWeaponStats = weaponRepository.getWeaponResultStats(ownPlayer.getWeapon().getId());
+			var loadedSubWeaponStats = subWeaponRepository.getWeaponResultStats(ownPlayer.getWeapon().getSubWeapon().getId());
+
+			// only remembered once both loaded, so a failed run tries again
+			weaponResultStatsOfLastGame = loadedWeaponStats;
+			subWeaponResultStatsOfLastGame = loadedSubWeaponStats;
+			weaponStatsLoadedForResultId = lastGame.getId();
+		}
+
+		var allWeaponResultStats = weaponResultStatsOfLastGame;
 
 		var weaponResultStats = allWeaponResultStats.stream()
 			.map(w -> new FullscreenStreamData.KeyWinDefeatRate(
@@ -221,7 +239,7 @@ public class StatsFullscreenFiller implements ScheduledService {
 
 		weaponResultStats.add(totalWeaponWinStats);
 
-		var usedSubWeaponResultStats = subWeaponRepository.getWeaponResultStats(ownPlayer.getWeapon().getSubWeapon().getId())
+		var usedSubWeaponResultStats = subWeaponResultStatsOfLastGame
 			.stream()
 			.findFirst()
 			.orElse(new OwnUsedWeaponStatsWithWeapon("Total", ownPlayer.getWeapon().getSubWeapon().getId(), 0L, 0L, 0L));

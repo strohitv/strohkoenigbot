@@ -153,7 +153,8 @@ public class SplatoonCookieHandler extends CookieHandler {
 			}
 		}
 
-		log.debug("setting cookie to: 'iksm_session={}'", account.getSplatoonCookie());
+		// never log the cookie value itself, it is a valid SplatNet 2 session
+		log.debug("setting iksm_session cookie of account id {}", account.getId());
 		Map<String, List<String>> requestHeadersCopy = new HashMap<>(requestHeaders);
 		requestHeadersCopy.put("Cookie", Collections.singletonList(String.format("iksm_session=%s", account.getSplatoonCookie())));
 

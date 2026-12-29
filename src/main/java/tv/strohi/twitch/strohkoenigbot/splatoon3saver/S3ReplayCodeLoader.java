@@ -22,6 +22,7 @@ import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.repo.vs.Splatoon3
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.InksightReplay;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.ReplayResult;
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.messaging.ExceptionLogger;
+import tv.strohi.twitch.strohkoenigbot.utils.scheduling.RequiresNewTransactionRunner;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.ScheduledService;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.model.ScheduleRequest;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.model.TickSchedule;
@@ -53,6 +54,8 @@ public class S3ReplayCodeLoader implements ScheduledService {
 	private final Splatoon3VsResultRepository resultRepository;
 	private final Splatoon3VsInksightPlayerStatsRepository inksightPlayerStatsRepository;
 
+	private final RequiresNewTransactionRunner requiresNewTransactionRunner;
+
 	private void downloadReplaysDuringStream() {
 		if (twitchBotClient.getWentLiveTime() != null) {
 			downloadReplays();
@@ -82,9 +85,11 @@ public class S3ReplayCodeLoader implements ScheduledService {
 						.filter(result -> result.apiIdEquals(replay.getHistoryDetail().getId()))
 						.findFirst()
 						.ifPresent(result -> {
-							resultRepository.save(result.toBuilder()
+							// own short transaction: otherwise the battle stays locked until the whole loop is done,
+							// and readers like the stream overlay or the replay queue run into Derby lock timeouts
+							requiresNewTransactionRunner.run(() -> resultRepository.save(result.toBuilder()
 								.replayCode(replay.getReplayCode())
-								.build());
+								.build()));
 
 							builder.append("- Replay code `").append(replay.getReplayCode()).append("` was added to battle with id `").append(result.getId()).append("`.\n");
 						});

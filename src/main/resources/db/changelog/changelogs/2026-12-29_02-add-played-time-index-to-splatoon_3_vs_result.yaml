@@ -1,0 +1,14 @@
+databaseChangeLog:
+  - changeSet:
+      id: 2026-12-29_02-add-played-time-index-to-splatoon_3_vs_result
+      author: strohkoenig
+      comment: battles are searched by played time (replay codes, stream overlays, stats), without an index every search reads the whole table
+      changes:
+        - createIndex:
+            indexName: idx_splatoon_3_vs_result_played_time
+            tableName: splatoon_3_vs_result
+            unique: false
+            columns:
+              - column:
+                  name: played_time
+                  descending: false

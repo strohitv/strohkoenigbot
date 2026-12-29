@@ -1,6 +1,5 @@
 package tv.strohi.twitch.strohkoenigbot;
 
-import com.zaxxer.hikari.HikariDataSource;
 import lombok.extern.log4j.Log4j2;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationArguments;
@@ -9,7 +8,6 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
-import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.web.client.RestTemplate;
 import tv.strohi.twitch.strohkoenigbot.data.repository.ConfigurationRepository;
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.messaging.LogSender;
@@ -22,20 +20,13 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
 
+// scheduling is switched on in SchedulingConfiguration, so tests can turn it off
 @SpringBootApplication
-@EnableScheduling
 @Log4j2
 public class StrohkoenigbotApplication {
 	private static List<String> arguments = null;
 
 	private static ConfigurableApplicationContext app = null;
-
-	private HikariDataSource dataSource;
-
-	@Autowired
-	public void setDataSource(HikariDataSource dataSource) {
-		this.dataSource = dataSource;
-	}
 
 	@Autowired
 	public void setConfigLocalDebug(ConfigurationRepository configurationRepository) {
@@ -93,10 +84,8 @@ public class StrohkoenigbotApplication {
 		log.info("sending shutdown message to discord admin");
 		logSender.info(log, "Bot gets shut down!");
 
-		if (dataSource != null && !dataSource.isClosed()) {
-			log.info("closing datasource");
-			dataSource.close();
-		}
+		// the datasource is closed by Spring once every bean using it is destroyed. Closing it here
+		// made the shutdown code of all later destroyed beans fail.
 	}
 
 	// let the reboot be done via crontab0
@@ -112,10 +101,7 @@ public class StrohkoenigbotApplication {
 		log.info("sending message about triggered shutdown to discord admin");
 		logSender.info(log, "Bot will shut itself down!");
 
-		if (dataSource != null && !dataSource.isClosed()) {
-			dataSource.close();
-		}
-
+		// no manual datasource close here: SpringApplication.exit closes it after all beans have shut down
 		if (app != null) {
 			System.exit(SpringApplication.exit(app));
 		} else {
@@ -131,6 +117,7 @@ public class StrohkoenigbotApplication {
 
 	@Bean
 	public List<String> getArguments() {
-		return arguments;
+		// only set when started via main(), e.g. not in tests
+		return arguments != null ? arguments : List.of();
 	}
 }

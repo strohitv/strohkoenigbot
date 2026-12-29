@@ -219,7 +219,8 @@ public class S3EmoteSender implements ScheduledService {
 
 			int index = 1;
 			for (var emote : allOwnedEmotesSoFar) {
-				var image = resourcesDownloader.ensureCached(emote.getItem().getImage().getUrl()).readImage();
+				// same folder as the Discord message above, so each emote is only stored once
+				var image = resourcesDownloader.ensureCached(emote.getItem().getImage().getUrl(), EMOTES_PATH).readImage();
 
 				imageContainerHtmlBuilder.append(imageTemplate
 					.replace("%image%", imgToBase64String(image))

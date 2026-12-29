@@ -17,6 +17,7 @@ import com.github.twitch4j.helix.domain.Clip;
 import com.github.twitch4j.helix.domain.ClipList;
 import com.github.twitch4j.helix.domain.CreateClipList;
 import com.github.twitch4j.helix.domain.Game;
+import com.github.twitch4j.helix.domain.User;
 import com.github.twitch4j.pubsub.events.AdsScheduleUpdateEvent;
 import com.github.twitch4j.pubsub.events.RewardRedeemedEvent;
 import lombok.Getter;
@@ -33,6 +34,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
 import tv.strohi.twitch.strohkoenigbot.chatbot.model.*;
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.messaging.LogQueuer;
+import tv.strohi.twitch.strohkoenigbot.chatbot.spring.model.Target;
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.model.TwitchEvent;
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.model.TwitchLiveEvent;
 import tv.strohi.twitch.strohkoenigbot.data.model.Account;
@@ -64,6 +66,9 @@ import java.util.stream.Collectors;
 @Component
 @Log4j2
 public class TwitchBotClient implements ScheduledService {
+	// a going live alert gets deleted after its twitch channel could not be found this often in a row
+	public static final int MAX_FAILED_GO_LIVE_LOOKUPS = 10;
+
 	private final static String STREAM_START_CONFIG = "TwitchBotClient_streamStartEpochMilli";
 	private final static String STREAM_CHANNEL_ID_CONFIG = "TwitchBotClient_streamChannelId";
 
@@ -1028,8 +1033,7 @@ public class TwitchBotClient implements ScheduledService {
 			if (firstEntry.isEnable()) {
 				if (!registeredGoLiveChannels.contains(firstEntry.getChannelName())) {
 					log.info(String.format("enabling twitch stream event listener for: %s", firstEntry.getChannelName()));
-					firstEntry.getClient().getClientHelper().enableStreamEventListener(firstEntry.getChannelName());
-					registeredGoLiveChannels.add(firstEntry.getChannelName());
+					enableGoLiveEventOrCountFailure(firstEntry);
 				}
 			} else {
 				if (registeredGoLiveChannels.contains(firstEntry.getChannelName())) {
@@ -1039,6 +1043,74 @@ public class TwitchBotClient implements ScheduledService {
 				}
 			}
 		}
+	}
+
+	/**
+	 * Looks the channel up first (like ClientHelper.enableStreamEventListener(String) does), so a channel
+	 * that doesn't exist can be told apart from one that is already registered or a Twitch API problem.
+	 */
+	private void enableGoLiveEventOrCountFailure(TwitchClientGoLiveChannel entry) {
+		var channelName = entry.getChannelName();
+
+		List<User> users;
+		try {
+			users = entry.getClient().getHelix().getUsers(null, null, List.of(channelName)).execute().getUsers();
+		} catch (Exception ex) {
+			// not the channel's fault, so it doesn't count as a failed lookup: try again later
+			log.warn("Could not look up twitch channel '{}' for the stream event listener, trying again later", channelName, ex);
+			goLiveEventsToChange.add(entry);
+			return;
+		}
+
+		if (users.size() == 1) {
+			var user = users.get(0);
+			// false only means the channel was registered already
+			entry.getClient().getClientHelper().enableStreamEventListener(user.getId(), user.getLogin());
+			registeredGoLiveChannels.add(channelName);
+			resetFailedGoLiveLookups(channelName);
+		} else {
+			countFailedGoLiveLookup(channelName);
+		}
+	}
+
+	private void resetFailedGoLiveLookups(String channelName) {
+		var alertsToReset = twitchGoingLiveAlertRepository.findByTwitchChannelName(channelName).stream()
+			.filter(alert -> alert.getFailedLookupCount() > 0)
+			.collect(Collectors.toList());
+
+		alertsToReset.forEach(alert -> alert.setFailedLookupCount(0));
+		twitchGoingLiveAlertRepository.saveAll(alertsToReset);
+	}
+
+	private void countFailedGoLiveLookup(String channelName) {
+		var alerts = twitchGoingLiveAlertRepository.findByTwitchChannelName(channelName);
+
+		if (alerts.isEmpty()) {
+			log.error("Twitch channel '{}' could not be found, could not add it to the stream event listener!", channelName);
+			return;
+		}
+
+		var failedLookups = alerts.stream().mapToInt(TwitchGoingLiveAlert::getFailedLookupCount).max().orElse(0) + 1;
+
+		if (failedLookups < MAX_FAILED_GO_LIVE_LOOKUPS) {
+			alerts.forEach(alert -> alert.setFailedLookupCount(failedLookups));
+			twitchGoingLiveAlertRepository.saveAll(alerts);
+
+			log.warn("Twitch channel '{}' could not be found for its going live alerts, failed {} of {} times", channelName, failedLookups, MAX_FAILED_GO_LIVE_LOOKUPS);
+			return;
+		}
+
+		twitchGoingLiveAlertRepository.deleteAll(alerts);
+
+		var deletedAlerts = alerts.stream()
+			.map(alert -> String.format("- guild id `%d`, channel id `%d` (<#%d>), message: `%s`",
+				alert.getGuildId(), alert.getChannelId(), alert.getChannelId(), alert.getNotificationMessage()))
+			.collect(Collectors.joining("\n"));
+
+		logQueuer.infoQueue(log, List.of(Target.adminTarget()), List.of(),
+			"%s",
+			String.format("## Deleted going live alerts of twitch channel `%s`\nThe channel could not be found %d times in a row, it was probably renamed or deleted. Deleted alerts:\n%s",
+				channelName, failedLookups, deletedAlerts));
 	}
 
 	private void reactToAdScheduleEvent(AdsScheduleUpdateEvent event) {

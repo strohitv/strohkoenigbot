@@ -2,6 +2,9 @@ databaseChangeLog:
   - changeSet:
       id: 2026-06-11_01-add-xmmr-from-inksight
       author: strohkoenig
+      # the inksight stats table is created in the "2027-03-31" changeset, which sorts after this file:
+      # on an empty database this one has to run after it
+      runOrder: last
       changes:
         - addColumn:
             tableName: splatoon_3_vs_result

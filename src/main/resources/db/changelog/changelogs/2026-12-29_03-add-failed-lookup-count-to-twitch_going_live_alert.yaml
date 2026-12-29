@@ -1,0 +1,15 @@
+databaseChangeLog:
+  - changeSet:
+      id: 2026-12-29_03-add-failed-lookup-count-to-twitch_going_live_alert
+      author: strohkoenig
+      comment: counts how often the alert's twitch channel could not be found, the alert gets deleted after 10 failed lookups in a row
+      changes:
+        - addColumn:
+            tableName: twitch_going_live_alert
+            columns:
+              - column:
+                  name: failed_lookup_count
+                  type: int
+                  defaultValueNumeric: 0
+                  constraints:
+                    nullable: false

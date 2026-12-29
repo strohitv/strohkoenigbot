@@ -40,6 +40,9 @@
 		<appender-ref ref="Console" />
 	</logger>
 
+	<!-- "Unknown channel type 20" for every forum/media channel, over a thousand times a day -->
+	<logger name="discord4j.core.util.EntityUtil" level="warn" />
+
 	<logger name="c.g.t" level="info" additivity="false">
 		<appender-ref ref="RollingFile" />
 		<appender-ref ref="Console" />
@@ -55,4 +58,8 @@
 		<appender-ref ref="RollingFile" />
 		<appender-ref ref="Console" />
 	</logger>
+
+	<!-- jobs running every few seconds: their debug lines ("running repeated job", thread starts) made up most of the log -->
+	<logger name="tv.strohi.twitch.strohkoenigbot.utils.scheduling.SchedulingService" level="info" />
+	<logger name="tv.strohi.twitch.strohkoenigbot.splatoon3saver.stream.SplatNetObjectLoader" level="info" />
 </configuration>

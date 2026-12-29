@@ -95,7 +95,7 @@ public class ManageTwitchGoingLiveNotificationAction extends ChatAction {
 					.findByTwitchChannelNameAndGuildIdAndChannelId(twitchUserLC, guild.getId().asLong(), channel.getId().asLong())
 					.stream()
 					.findFirst()
-					.orElse(new TwitchGoingLiveAlert(0, twitchUserLC, guild.getId().asLong(), channel.getId().asLong(), notificationMessage, null));
+					.orElse(new TwitchGoingLiveAlert(0, twitchUserLC, guild.getId().asLong(), channel.getId().asLong(), notificationMessage, 0, null));
 
 				alert.setFilters(filters);
 				alert.setNotificationMessage(notificationMessage);

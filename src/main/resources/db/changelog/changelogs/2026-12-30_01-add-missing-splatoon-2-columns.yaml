@@ -1,0 +1,40 @@
+databaseChangeLog:
+  # These columns exist in the production database (probably created by an old Hibernate auto-update),
+  # but no changeset created them, so an empty database failed Hibernate's schema validation.
+  # Existing databases already have them and just mark these changesets as ran.
+  - changeSet:
+      id: 2026-12-30_01-add-assists-to-splatoon_2_match
+      author: strohkoenig
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            - columnExists:
+                tableName: splatoon_2_match
+                columnName: assists
+      changes:
+        - addColumn:
+            tableName: splatoon_2_match
+            columns:
+              - column:
+                  name: assists
+                  type: int
+                  constraints:
+                    nullable: true
+  - changeSet:
+      id: 2026-12-30_01-add-included-random-to-splatoon_2_salmon_run_rotation_notification
+      author: strohkoenig
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            - columnExists:
+                tableName: splatoon_2_salmon_run_rotation_notification
+                columnName: included_random
+      changes:
+        - addColumn:
+            tableName: splatoon_2_salmon_run_rotation_notification
+            columns:
+              - column:
+                  name: included_random
+                  type: int
+                  constraints:
+                    nullable: true

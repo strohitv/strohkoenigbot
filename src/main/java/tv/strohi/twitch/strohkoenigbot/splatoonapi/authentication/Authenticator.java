@@ -33,43 +33,36 @@ public class Authenticator {
 			throw new RuntimeException("Splatoon 2 cookie could not be loaded");
 		}
 
-		logger.info("refreshing cookie of session token: {}", sessionToken);
+		// never log the session token itself, it gives access to the Nintendo account
+		logger.info("refreshing cookie with the stored session token");
 
 		String accountAccessToken = accountAccessTokenRetriever.getAccountAccessToken(sessionToken, null);
-		logger.info("accountAccessToken");
-		logger.info(accountAccessToken);
+		logger.debug("loaded accountAccessToken");
 
 		UserInfo userInfo = userInfoRetriever.getUserInfo(accountAccessToken, null);
-		logger.info("userInfo");
-		logger.info(userInfo);
+		logger.debug("loaded userInfo");
 
 		FParamLoginResult fTokenNso = fTokenRetriever.getFTokenFromIminkApi(accountAccessToken, 1);
-		logger.info("fTokenNso");
-		logger.info(fTokenNso);
+		logger.debug("loaded fTokenNso");
 
 
 		String gameWebToken = splatoonTokenRetriever.doSplatoonAppLogin(userInfo, fTokenNso, accountAccessToken, null);
-		logger.info("gameWebToken");
-		logger.info(gameWebToken);
+		logger.debug("loaded gameWebToken");
 
 		FParamLoginResult fTokenApp = fTokenRetriever.getFTokenFromIminkApi(gameWebToken, 2);
-		logger.info("fTokenApp");
-		logger.info(fTokenApp);
+		logger.debug("loaded fTokenApp");
 
 
 		String splatoonAccessToken = splatoonTokenRetriever.getSplatoonAccessToken(gameWebToken, fTokenApp, accountAccessToken, SPLATOON2_TOKEN_REQUEST_ID, null);
-		logger.info("splatoonAccessToken");
-		logger.info(splatoonAccessToken);
+		logger.debug("loaded splatoonAccessToken");
 
 		String splatoonCookie = splatoonCookieRetriever.getSplatoonCookie(splatoonAccessToken);
-		logger.info("splatoonCookie");
-		logger.info(splatoonCookie);
+		logger.debug("loaded splatoonCookie");
 
 
 		List<HttpCookie> cookies = HttpCookie.parse(splatoonCookie);
 		HttpCookie iksmSessionCookie = cookies.stream().findFirst().orElse(null);
-		logger.info("iksmSessionCookie");
-		logger.info(iksmSessionCookie);
+		logger.debug("loaded iksmSessionCookie");
 
 
 		if (iksmSessionCookie != null) {

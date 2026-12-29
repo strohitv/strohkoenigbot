@@ -52,38 +52,31 @@ public class S3Authenticator {
 		String bulletToken;
 
 		try {
-			logger.info("refreshing cookie of session token: {}", sessionToken);
+			logger.info("refreshing cookie with the stored session token");
 
 			var nsoAppVersion = loadNsoAppVersion();
 
 			String accountAccessToken = accountAccessTokenRetriever.getAccountAccessToken(sessionToken, nsoAppVersion);
-			logger.debug("accountAccessToken");
-			logger.debug(accountAccessToken);
+			logger.debug("loaded accountAccessToken");
 
 			UserInfo userInfo = userInfoRetriever.getUserInfo(accountAccessToken, nsoAppVersion);
-			logger.debug("userInfo");
-			logger.debug(userInfo);
+			logger.debug("loaded userInfo");
 
 			FParamLoginResult fTokenNso = fTokenRetriever.getFTokenFromIminkApi(accountAccessToken, 1);
-			logger.debug("fTokenNso");
-			logger.debug(fTokenNso);
+			logger.debug("loaded fTokenNso");
 
 			if (fTokenNso != null) {
 				String idToken = splatoonTokenRetriever.doSplatoonAppLogin(userInfo, fTokenNso, accountAccessToken, nsoAppVersion);
-				logger.debug("gameWebToken");
-				logger.debug(idToken);
+				logger.debug("loaded gameWebToken");
 
 				FParamLoginResult fTokenApp = fTokenRetriever.getFTokenFromIminkApi(idToken, 2);
-				logger.debug("fTokenApp");
-				logger.debug(fTokenApp);
+				logger.debug("loaded fTokenApp");
 
 				gToken = splatoonTokenRetriever.getSplatoonAccessToken(idToken, fTokenApp, accountAccessToken, SPLATOON3_TOKEN_REQUEST_ID, nsoAppVersion);
-				logger.debug("gToken");
-				logger.debug(gToken);
+				logger.debug("loaded gToken");
 
 				String webViewVersion = webViewVersionLoader.refreshWebViewVersion(gToken);
-				logger.debug("webViewVersion");
-				logger.debug(webViewVersion);
+				logger.debug("loaded webViewVersion");
 
 				if (webViewVersion != null) {
 					Configuration webViewConfigs = configurationRepository.findAllByConfigName(SPLATOON3_WEBVIEWVERSION_CONFIG_NAME).stream()
@@ -99,10 +92,9 @@ public class S3Authenticator {
 				}
 
 				bulletToken = bulletTokenLoader.getBulletToken(gToken, userInfo);
-				logger.debug("bulletToken");
-				logger.debug(bulletToken);
+				logger.debug("loaded bulletToken");
 
-				logger.info("done refreshing cookie of session token: {}", sessionToken);
+				logger.info("done refreshing cookie with the stored session token");
 
 				return S3AuthenticationData.builder()
 					.gToken(gToken)

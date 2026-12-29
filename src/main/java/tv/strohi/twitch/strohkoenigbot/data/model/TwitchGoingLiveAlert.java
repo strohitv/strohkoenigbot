@@ -30,6 +30,12 @@ public class TwitchGoingLiveAlert {
 
 	private String notificationMessage;
 
+	/**
+	 * how often in a row the twitch channel could not be found, reset on success. The alert gets
+	 * deleted once it reaches TwitchBotClient.MAX_FAILED_GO_LIVE_LOOKUPS.
+	 */
+	private int failedLookupCount = 0;
+
 	@Lob
 	private String filters = null;
 

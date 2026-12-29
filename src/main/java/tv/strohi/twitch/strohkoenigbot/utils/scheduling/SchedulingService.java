@@ -138,7 +138,7 @@ public class SchedulingService {
 			}
 
 			if (!schedule.isFailed(MAX_ERRORS_REPEATED) && schedule.shouldRun(now)) {
-				log.info("running repeated job `{}`...", schedule.getName());
+				log.debug("running repeated job `{}`...", schedule.getName());
 				lastRanJobs.add(String.format("repeated job `%s`", schedule.getName()));
 				if (lastRanJobs.size() > 100) {
 					lastRanJobs.remove(0);

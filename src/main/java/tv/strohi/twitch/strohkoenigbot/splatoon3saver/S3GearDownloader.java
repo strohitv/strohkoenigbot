@@ -19,6 +19,7 @@ import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.repo.vs.Splatoon3
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.repo.vs.Splatoon3VsGearRepository;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.OwnedGearAndWeaponsResult;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.inner.Gear;
+import tv.strohi.twitch.strohkoenigbot.utils.scheduling.RequiresNewTransactionRunner;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.ScheduledService;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.model.ScheduleRequest;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.model.TickSchedule;
@@ -38,6 +39,7 @@ public class S3GearDownloader implements ScheduledService {
 	private final S3ApiQuerySender apiQuerySender;
 	private final LogQueuer logQueuer;
 	private final ExceptionLogger exceptionLogger;
+	private final RequiresNewTransactionRunner requiresNewTransactionRunner;
 
 	private final AccountRepository accountRepository;
 	private final Splatoon3VsGearRepository gearRepository;
@@ -93,7 +95,9 @@ public class S3GearDownloader implements ScheduledService {
 		final var logBuilder = new StringBuilder("## Found gear level updates");
 
 		for (var gear : gears) {
-			gearRepository.findByName(gear.getName())
+			// each gear in its own short transaction: one long transaction held the locks of all changed
+			// gears and deadlocked with battle saves, which lock the gears their players wear
+			requiresNewTransactionRunner.run(() -> gearRepository.findByName(gear.getName())
 				.ifPresent(dbg -> {
 					var containsChange = false;
 
@@ -140,6 +144,8 @@ public class S3GearDownloader implements ScheduledService {
 					}
 
 					if (containsChange) {
+						gearRepository.save(dbg);
+
 						logBuilder
 							.append("\n- Gear: `")
 							.append(dbg.getName())
@@ -174,10 +180,8 @@ public class S3GearDownloader implements ScheduledService {
 							}
 						}
 					}
-				});
+				}));
 		}
-
-		gearRepository.saveAll(allUpdatedGears);
 
 		var message = logBuilder.toString();
 		if (!allUpdatedGears.isEmpty() && (message.contains("`, new level = `") || message.contains("; total chunks gained = `"))) {
@@ -192,7 +196,8 @@ public class S3GearDownloader implements ScheduledService {
 		final var logBuilder = new StringBuilder("## Found new abilities on gear");
 
 		for (var gear : gears) {
-			gearRepository.findByName(gear.getName())
+			// each gear in its own short transaction, see fillGearDataIntoDb
+			requiresNewTransactionRunner.run(() -> gearRepository.findByName(gear.getName())
 				.ifPresent(dbg -> {
 					var containsChange = false;
 
@@ -238,6 +243,7 @@ public class S3GearDownloader implements ScheduledService {
 					}
 
 					if (containsChange) {
+						gearRepository.save(dbg);
 						allUpdatedGears.add(dbg);
 
 						var listEntryBuilder = new StringBuilder("\n- Gear: `")
@@ -298,10 +304,8 @@ public class S3GearDownloader implements ScheduledService {
 
 						logBuilder.append(listEntryBuilder);
 					}
-				});
+				}));
 		}
-
-		gearRepository.saveAll(allUpdatedGears);
 
 		if (!allUpdatedGears.isEmpty()) {
 			logQueuer.infoQueue(log, logBuilder.toString());

@@ -57,6 +57,9 @@ public class SplatNetObjectLoader implements ScheduledService {
 
 	private final Map<String, Boolean> threadRunStages = new HashMap<>();
 
+	// "<newest battle id>@<stream start>" the chores data was last loaded for
+	private String choresLoadedFor = null;
+
 	public void run() {
 		try {
 			// must go through the bean: a self-invocation would ignore REQUIRES_NEW and a caught
@@ -122,7 +125,7 @@ public class SplatNetObjectLoader implements ScheduledService {
 	}
 
 	private void runWeaponDownload() {
-		log.info("weaponDownloadThread started");
+		log.debug("weaponDownloadThread started");
 		final var threadStopWatch = new StopWatch();
 		threadStopWatch.start();
 
@@ -133,12 +136,12 @@ public class SplatNetObjectLoader implements ScheduledService {
 		}
 
 		threadStopWatch.stop();
-		log.info("`weaponDownloadThread` finished after `{}` seconds", threadStopWatch.getTime() / 1000.0);
+		logThreadDuration("weaponDownloadThread", threadStopWatch);
 		threadRunStages.put("weaponDownloadThread", true);
 	}
 
 	private void runGearDownload() {
-		log.info("gearDownloadThread started");
+		log.debug("gearDownloadThread started");
 		final var threadStopWatch = new StopWatch();
 		threadStopWatch.start();
 
@@ -149,12 +152,12 @@ public class SplatNetObjectLoader implements ScheduledService {
 		}
 
 		threadStopWatch.stop();
-		log.info("`gearDownloadThread` finished after `{}` seconds", threadStopWatch.getTime() / 1000.0);
+		logThreadDuration("gearDownloadThread", threadStopWatch);
 		threadRunStages.put("gearDownloadThread", true);
 	}
 
 	private void runXPowerDownload() {
-		log.info("xPowerDownloadThread started");
+		log.debug("xPowerDownloadThread started");
 		final var threadStopWatch = new StopWatch();
 		threadStopWatch.start();
 
@@ -165,12 +168,12 @@ public class SplatNetObjectLoader implements ScheduledService {
 		}
 
 		threadStopWatch.stop();
-		log.info("`xPowerDownloadThread` finished after `{}` seconds", threadStopWatch.getTime() / 1000.0);
+		logThreadDuration("xPowerDownloadThread", threadStopWatch);
 		threadRunStages.put("xPowerDownloadThread", true);
 	}
 
 	private void runHistoryDownload() {
-		log.info("historyDownloadThread started");
+		log.debug("historyDownloadThread started");
 		final var threadStopWatch = new StopWatch();
 		threadStopWatch.start();
 
@@ -182,12 +185,12 @@ public class SplatNetObjectLoader implements ScheduledService {
 		}
 
 		threadStopWatch.stop();
-		log.info("`historyDownloadThread` finished after `{}` seconds", threadStopWatch.getTime() / 1000.0);
+		logThreadDuration("historyDownloadThread", threadStopWatch);
 		threadRunStages.put("historyDownloadThread", true);
 	}
 
 	private void runChores() {
-		log.info("chores Runner started");
+		log.debug("chores Runner started");
 		final var threadStopWatch = new StopWatch();
 		threadStopWatch.start();
 
@@ -196,6 +199,13 @@ public class SplatNetObjectLoader implements ScheduledService {
 
 		if (lastGame == null) {
 			log.info("chores running cancelled because lastGame was null");
+			return;
+		}
+
+		// Everything below aggregates over all battles ever played (several seconds per run) and only
+		// changes with a new battle or a new stream, so it's only loaded again when one of them changes.
+		final var choresKey = String.format("%d@%s", lastGame.getId(), twitchBotClient.getWentLiveTime());
+		if (Objects.equals(choresLoadedFor, choresKey)) {
 			return;
 		}
 
@@ -261,11 +271,14 @@ public class SplatNetObjectLoader implements ScheduledService {
 					));
 			loadedSplatNetObjects.getPlayerMatchupNumbers().clear();
 			loadedSplatNetObjects.getPlayerMatchupNumbers().putAll(playerMatchupNumbers);
+
+			// only remembered after everything loaded, so a failed run tries again
+			choresLoadedFor = choresKey;
 		} catch (Exception ex) {
 			exceptionLogger.logExceptionAsAttachment(log, "SplatNetObjectLoader exception in chores thread", ex);
 		} finally {
 			threadStopWatch.stop();
-			log.info("`cores runner` finished after `{}` seconds", threadStopWatch.getTime() / 1000.0);
+			logThreadDuration("chores runner", threadStopWatch);
 			threadRunStages.put("choresThread", true);
 		}
 	}
@@ -276,6 +289,19 @@ public class SplatNetObjectLoader implements ScheduledService {
 		return Optional.ofNullable(image.getFilePath())
 			.map(url -> url.replace("./resources/prod/", "/splatnet3/"))
 			.orElse("");
+	}
+
+	private static final long SLOW_THREAD_MILLIS = 10_000;
+
+	/**
+	 * The threads run all the time during a stream, so only slow runs are worth an INFO log entry.
+	 */
+	private void logThreadDuration(String threadName, StopWatch stopWatch) {
+		if (stopWatch.getTime() >= SLOW_THREAD_MILLIS) {
+			log.info("`{}` finished after `{}` seconds", threadName, stopWatch.getTime() / 1000.0);
+		} else {
+			log.debug("`{}` finished after `{}` seconds", threadName, stopWatch.getTime() / 1000.0);
+		}
 	}
 
 	private String shortenModeName(String modeName) {
