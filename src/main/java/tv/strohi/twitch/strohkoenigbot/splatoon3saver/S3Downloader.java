@@ -26,9 +26,12 @@ import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.service.Splatoon3
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.BattleResult;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.BattleResults;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.ConfigFile;
+import tv.strohi.twitch.strohkoenigbot.utils.scheduling.RequiresNewTransactionRunner;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.ScheduledService;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.model.CronSchedule;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.model.ScheduleRequest;
+
+import org.hibernate.Hibernate;
 
 import javax.persistence.EntityManager;
 import javax.persistence.FlushModeType;
@@ -40,7 +43,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.*;
-import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 
 import static java.util.stream.Collectors.groupingBy;
@@ -76,7 +79,13 @@ public class S3Downloader implements ScheduledService {
 
 	private final S3S3sRunner s3sRunner;
 
-	private final Semaphore semaphore = new Semaphore(1);
+	// Saves each battle in its own short transaction instead of the long scheduler transaction,
+	// so readers (e.g. the stream overlay) never see half-saved battles or wait for SplatNet requests.
+	private final RequiresNewTransactionRunner requiresNewTransactionRunner;
+
+	// A flag instead of a Semaphore: resetting it while a run is still going (e.g. after a scheduler
+	// timeout) and that run releasing it afterwards must not allow two downloads at the same time.
+	private final AtomicBoolean downloadRunning = new AtomicBoolean(false);
 
 //	private boolean shouldExportStreamStatisticsHtml = false;
 
@@ -152,10 +161,11 @@ public class S3Downloader implements ScheduledService {
 		logQueuer.infoQueue(log, "went offline on twitch!");
 	}
 
+	/**
+	 * Marks the download as not running, e.g. after a failed or stuck run.
+	 */
 	public void resetSemaphore() {
-		if (!semaphore.tryAcquire()) {
-			semaphore.release();
-		}
+		downloadRunning.set(false);
 	}
 
 	public void runS3sIfGamesWereFound() {
@@ -174,43 +184,45 @@ public class S3Downloader implements ScheduledService {
 	}
 
 	public void downloadBattles(boolean force) {
-		if (!semaphore.tryAcquire()) {
+		if (!downloadRunning.compareAndSet(false, true)) {
 			logQueuer.infoQueue(log, "Skipping import because there's already one import running");
 			return;
 		}
 
-		log.debug("Enter download battles for Splatoon 3 games...");
+		try {
+			log.debug("Enter download battles for Splatoon 3 games...");
 
-		if (pauseDownloader && !force) {
-			log.info("Downloader is paused, stopping loading Splatoon 3 games early");
-			return;
-		}
-
-		if (wentLiveInstant == null && twitchBotClient.getWentLiveTime() != null) {
-			goLive(twitchBotClient.getWentLiveTime());
-		} else if (wentLiveInstant != null && twitchBotClient.getWentLiveTime() == null) {
-			goOffline();
-		}
-
-		if (wentLiveInstant != null
-			|| force
-			|| refreshMinutes.contains(LocalDateTime.now().getMinute())) {
-			log.info("Loading Splatoon 3 games...");
-			try {
-				downloadGamesDecideWay();
-			} catch (Exception e) {
-				try {
-					exceptionLogger.logExceptionAsAttachment(log, "An exception occurred during S3 download\nSee logs for details!", e);
-				} catch (Exception ignored) {
-				}
-
-				log.error(e);
+			if (pauseDownloader && !force) {
+				log.info("Downloader is paused, stopping loading Splatoon 3 games early");
+				return;
 			}
 
-			log.info("Finished loading Splatoon 3 games.");
-		}
+			if (wentLiveInstant == null && twitchBotClient.getWentLiveTime() != null) {
+				goLive(twitchBotClient.getWentLiveTime());
+			} else if (wentLiveInstant != null && twitchBotClient.getWentLiveTime() == null) {
+				goOffline();
+			}
 
-		semaphore.release();
+			if (wentLiveInstant != null
+				|| force
+				|| refreshMinutes.contains(LocalDateTime.now().getMinute())) {
+				log.info("Loading Splatoon 3 games...");
+				try {
+					downloadGamesDecideWay();
+				} catch (Exception e) {
+					try {
+						exceptionLogger.logExceptionAsAttachment(log, "An exception occurred during S3 download\nSee logs for details!", e);
+					} catch (Exception ignored) {
+					}
+
+					log.error(e);
+				}
+
+				log.info("Finished loading Splatoon 3 games.");
+			}
+		} finally {
+			downloadRunning.set(false);
+		}
 	}
 
 	private void downloadGamesDecideWay() {
@@ -321,7 +333,12 @@ public class S3Downloader implements ScheduledService {
 				return parsed;
 			})
 			.sorted(Comparator.comparing(parsed -> parsed.getData().getVsHistoryDetail().getPlayedTimeAsInstant()))
-			.map(parsed -> vsResultService.ensureResultExists(parsed.getData().getVsHistoryDetail(), parsed.getJsonSave()))
+			.map(parsed -> requiresNewTransactionRunner.call(() -> {
+				var result = vsResultService.ensureResultExists(parsed.getData().getVsHistoryDetail(), parsed.getJsonSave());
+				// grouped by mode below, after this transaction has ended
+				Hibernate.initialize(result.getMode());
+				return result;
+			}))
 			.collect(groupingBy(Splatoon3VsResult::getMode));
 	}
 
@@ -329,7 +346,9 @@ public class S3Downloader implements ScheduledService {
 		String gameListResponse = requestSender.queryS3Api(account, S3RequestKey.Salmon);
 
 		return streamResults(parseBattleResultsSneakyThrow(gameListResponse))
-			.peek(srRotationService::ensureDummyRotationExists)
+			// own transaction as well: if the outer transaction created the rotation, its locks would
+			// block the per-shift transaction below, which searches the rotation table
+			.peek(rotation -> requiresNewTransactionRunner.call(() -> srRotationService.ensureDummyRotationExists(rotation)))
 			.flatMap(hgn -> Arrays.stream(hgn.getHistoryDetails().getNodes()))
 			.filter(srResultService::notFound)
 			.map(hgn -> {
@@ -339,7 +358,14 @@ public class S3Downloader implements ScheduledService {
 				return parsed;
 			})
 			.sorted(Comparator.comparing(parsed -> parsed.getData().getCoopHistoryDetail().getPlayedTimeAsInstant()))
-			.map(parsed -> srResultService.ensureResultExists(parsed.getData().getCoopHistoryDetail(), parsed.getJsonSave()))
+			.map(parsed -> requiresNewTransactionRunner.call(() -> {
+				var result = srResultService.ensureResultExists(parsed.getData().getCoopHistoryDetail(), parsed.getJsonSave());
+				// grouped by mode below, after this transaction has ended (rotation.mode is lazy)
+				if (result.getRotation() != null) {
+					Hibernate.initialize(result.getRotation().getMode());
+				}
+				return result;
+			}))
 			.collect(groupingBy(res -> res.getRotation().getMode()));
 	}
 
@@ -644,11 +670,14 @@ public class S3Downloader implements ScheduledService {
 				var result = parseBattleResult(fileContent);
 
 				try {
-					if (result.getData().getVsHistoryDetail() != null) {
-						vsResultService.ensureResultExists(result.getData().getVsHistoryDetail(), fileContent);
-					} else {
-						srResultService.ensureResultExists(result.getData().getCoopHistoryDetail(), fileContent);
-					}
+					// committed before the file gets deleted, so a later failure can't lose the game
+					requiresNewTransactionRunner.run(() -> {
+						if (result.getData().getVsHistoryDetail() != null) {
+							vsResultService.ensureResultExists(result.getData().getVsHistoryDetail(), fileContent);
+						} else {
+							srResultService.ensureResultExists(result.getData().getCoopHistoryDetail(), fileContent);
+						}
+					});
 
 					if (shouldDelete) {
 						Files.deleteIfExists(directory.resolve(sg.getFilename()).toAbsolutePath());
