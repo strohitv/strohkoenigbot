@@ -7,6 +7,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
 import org.apache.logging.log4j.Level;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.TwitchBotClient;
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.TwitchMessageSender;
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.messaging.LogQueuer;
@@ -29,6 +31,7 @@ import tv.strohi.twitch.strohkoenigbot.utils.scheduling.model.TickSchedule;
 
 import javax.transaction.Transactional;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
@@ -96,9 +99,10 @@ public class S3ReplayCodeLoader implements ScheduledService {
 				}
 
 				if (builder.length() > 0) {
-					var allQueuedGames = resultRepository.findAllByReplayCodeNotNullAndMmrLoadFailedFalseAndReplayJsonNull();
+					// the replay codes are already committed (own transactions), so the queue can be reloaded right away
+					invalidateReplayQueue();
 
-					logQueuer.infoQueue(log, "# Found new replay codes\nTotal amount of replay codes in queue: **%d** battles\n%s", allQueuedGames.size(), builder.toString().trim());
+					logQueuer.infoQueue(log, "# Found new replay codes\nTotal amount of replay codes in queue: **%d** battles\n%s", getReplayQueue().size(), builder.toString().trim());
 				}
 
 				System.out.println("done");
@@ -108,15 +112,59 @@ public class S3ReplayCodeLoader implements ScheduledService {
 		}
 	}
 
+	// The replay queue is polled regularly through the REST endpoint, and its query reads the whole battle
+	// table (no index fits). It only changes when replay codes are added, replay data is saved or fails,
+	// or an admin command resets a replay code, so it's cached and reloaded after those changes. The
+	// maximum age is a safety net for changes that don't invalidate the cache.
+	private static final Duration REPLAY_QUEUE_MAX_AGE = Duration.ofMinutes(5);
+	private volatile List<String> cachedReplayQueue = null;
+	private volatile Instant replayQueueLoadedAt = Instant.MIN;
+
 	public List<String> getReplayQueue() {
-		return resultRepository.findAllByReplayCodeNotNullAndMmrLoadFailedFalseAndReplayJsonNull()
+		var cached = cachedReplayQueue;
+		if (cached != null && Instant.now().isBefore(replayQueueLoadedAt.plus(REPLAY_QUEUE_MAX_AGE))) {
+			return cached;
+		}
+
+		var loaded = resultRepository.findAllByReplayCodeNotNullAndMmrLoadFailedFalseAndReplayJsonNull()
 			.stream()
 			.map(Splatoon3VsResult::getReplayCode)
-			.collect(Collectors.toList());
+			.collect(Collectors.toUnmodifiableList());
+
+		replayQueueLoadedAt = Instant.now();
+		cachedReplayQueue = loaded;
+		return loaded;
+	}
+
+	/**
+	 * Reloads the replay queue on the next request. Call it after a battle's replay code, replay json
+	 * or mmrLoadFailed flag was changed and committed.
+	 */
+	public void invalidateReplayQueue() {
+		cachedReplayQueue = null;
+	}
+
+	/**
+	 * Inside a transaction: invalidates once it has ended, so a request in between can't cache the old state.
+	 */
+	private void invalidateReplayQueueAfterTransaction() {
+		if (TransactionSynchronizationManager.isSynchronizationActive()) {
+			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+				@Override
+				public void afterCompletion(int status) {
+					invalidateReplayQueue();
+				}
+			});
+		} else {
+			invalidateReplayQueue();
+		}
 	}
 
 	@Transactional
 	public boolean addReplayData(String replayCode, String replayJson) {
+		// every outcome below changes the queue: replay json saved, or the battle marked as failed
+		invalidateReplayQueueAfterTransaction();
+
 		var foundReplay = resultRepository.findByReplayCodeAndMmrLoadFailedFalseAndReplayJsonNull(replayCode);
 
 		if (foundReplay.isPresent()) {

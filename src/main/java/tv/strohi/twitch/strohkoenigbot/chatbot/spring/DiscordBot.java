@@ -29,6 +29,7 @@ import tv.strohi.twitch.strohkoenigbot.data.model.Account;
 import tv.strohi.twitch.strohkoenigbot.data.model.Configuration;
 import tv.strohi.twitch.strohkoenigbot.data.repository.AccountRepository;
 import tv.strohi.twitch.strohkoenigbot.data.repository.ConfigurationRepository;
+import tv.strohi.twitch.strohkoenigbot.infrastructure.resources.RemoteStreams;
 import tv.strohi.twitch.strohkoenigbot.infrastructure.resources.ResourcesDownloader;
 
 import javax.imageio.ImageIO;
@@ -36,7 +37,6 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.net.URL;
 import java.nio.file.Paths;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -464,9 +464,8 @@ public class DiscordBot {
 				} else {
 					var path = Paths.get(imageUrlFullPath).toString();
 					var idStr = Paths.get(path).getFileName().toString();
-					var url = new URL(imageUrlFullPath);
 
-					streams.add(Attachment.fromStream(idStr, url.openStream()));
+					streams.add(Attachment.fromStream(idStr, RemoteStreams.open(imageUrlFullPath)));
 				}
 			} catch (IOException e) {
 				log.error(e);

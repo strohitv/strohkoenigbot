@@ -6,16 +6,16 @@ import java.net.URL;
 
 /**
  * Opens remote resources with timeouts. Without them a hanging server blocks the caller forever,
- * e.g. a stream overlay job that downloads images inside its database transaction.
+ * e.g. a scheduled job (and all jobs after it in the same scheduler loop) or a Discord command.
  */
-final class RemoteStreams {
-	static final int CONNECT_TIMEOUT_MILLIS = 10_000;
-	static final int READ_TIMEOUT_MILLIS = 30_000;
+public final class RemoteStreams {
+	public static final int CONNECT_TIMEOUT_MILLIS = 10_000;
+	public static final int READ_TIMEOUT_MILLIS = 30_000;
 
 	private RemoteStreams() {
 	}
 
-	static InputStream open(String url) throws IOException {
+	public static InputStream open(String url) throws IOException {
 		var connection = new URL(url).openConnection();
 		connection.setConnectTimeout(CONNECT_TIMEOUT_MILLIS);
 		connection.setReadTimeout(READ_TIMEOUT_MILLIS);

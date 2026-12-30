@@ -10,6 +10,7 @@ import tv.strohi.twitch.strohkoenigbot.chatbot.spring.messaging.LogQueuer;
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.model.Attachment;
 import tv.strohi.twitch.strohkoenigbot.data.model.Configuration;
 import tv.strohi.twitch.strohkoenigbot.data.repository.ConfigurationRepository;
+import tv.strohi.twitch.strohkoenigbot.infrastructure.resources.RemoteStreams;
 import tv.strohi.twitch.strohkoenigbot.rest.model.ShopOffers;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.model.vs.Splatoon3VsGearShopOffer;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.repo.vs.Splatoon3VsGearRepository;
@@ -21,7 +22,6 @@ import tv.strohi.twitch.strohkoenigbot.utils.scheduling.model.ScheduleRequest;
 
 import java.io.File;
 import java.io.FileInputStream;
-import java.net.URI;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -163,7 +163,7 @@ public class S3GearShopOfferNotificationSender implements ScheduledService {
 
 				try (var gearImageStream = canOpenLocalFile
 					? new FileInputStream(offer.getGear().getOriginalImage().getFilePath())
-					: URI.create(offer.getGear().getOriginalImage().getUrl()).toURL().openStream()) {
+					: RemoteStreams.open(offer.getGear().getOriginalImage().getUrl())) {
 
 					var messageBuilder = new StringBuilder("## The Shops contain a new offer you're interested in\n- Id: `")
 						.append(notification.getId())

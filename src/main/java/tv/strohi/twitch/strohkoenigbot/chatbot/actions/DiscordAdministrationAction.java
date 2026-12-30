@@ -23,6 +23,7 @@ import tv.strohi.twitch.strohkoenigbot.data.model.TwitchSoAccount;
 import tv.strohi.twitch.strohkoenigbot.data.repository.AccountRepository;
 import tv.strohi.twitch.strohkoenigbot.data.repository.ConfigurationRepository;
 import tv.strohi.twitch.strohkoenigbot.data.repository.TwitchSoAccountRepository;
+import tv.strohi.twitch.strohkoenigbot.infrastructure.resources.RemoteStreams;
 import tv.strohi.twitch.strohkoenigbot.obs.ObsController;
 import tv.strohi.twitch.strohkoenigbot.rest.model.ShopOffers;
 import tv.strohi.twitch.strohkoenigbot.sendou.SendouService;
@@ -43,7 +44,6 @@ import tv.strohi.twitch.strohkoenigbot.utils.scheduling.SchedulingService;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -765,6 +765,9 @@ public class DiscordAdministrationAction extends ChatAction {
 							logQueuer.infoQueue(log, "ReplayCode `%s` had its mmrLoadFailed field reset", replayCode);
 						});
 				}
+
+				// reset replay codes are back in the queue
+				replayCodeLoader.invalidateReplayQueue();
 			} else if (lowercaseMessage.startsWith("!replay code remove")) {
 				var allReplayCodes = message.substring("!replay code remove".length()).trim().split("\\s+");
 
@@ -781,6 +784,8 @@ public class DiscordAdministrationAction extends ChatAction {
 							logQueuer.infoQueue(log, "ReplayCode `%s` was removed from its result", replayCode);
 						});
 				}
+
+				replayCodeLoader.invalidateReplayQueue();
 			} else if (lowercaseMessage.startsWith("!replays failed")) {
 				var allReplayCodes = resultRepository.findByMmrLoadFailedTrue().stream()
 					.map(Splatoon3VsResult::getReplayCode)
@@ -817,7 +822,7 @@ public class DiscordAdministrationAction extends ChatAction {
 				}
 
 				for (var attachment : attachments) {
-					try (var contentStream = URI.create(attachment.getUrl()).toURL().openStream()) {
+					try (var contentStream = RemoteStreams.open(attachment.getUrl())) {
 						var shopOffers = mapper.readValue(contentStream, shopOffersListReference);
 						shopOfferNotificationSender.addShopOffers(shopOffers);
 					} catch (Exception e) {
