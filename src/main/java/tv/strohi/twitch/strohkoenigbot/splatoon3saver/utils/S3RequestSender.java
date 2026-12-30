@@ -12,6 +12,7 @@ import tv.strohi.twitch.strohkoenigbot.data.repository.ConfigurationRepository;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.S3TokenRefresher;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.service.ImageService;
 import tv.strohi.twitch.strohkoenigbot.splatoonapi.utils.model.CookieRefreshException;
+import tv.strohi.twitch.strohkoenigbot.utils.scheduling.RequiresNewTransactionRunner;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -33,6 +34,7 @@ public class S3RequestSender {
 	private final ExceptionLogger exceptionLogger;
 	private final Logger logger = LogManager.getLogger(this.getClass().getSimpleName());
 	private final ImageService imageService;
+	private final RequiresNewTransactionRunner requiresNewTransactionRunner;
 
 	private final ConfigurationRepository configurationRepository;
 
@@ -69,7 +71,11 @@ public class S3RequestSender {
 					}
 
 					try {
-						imageService.shortenJson(body);
+						// registers every image url of the response. In its own transaction, so the new image rows
+						// are committed right away: in the caller's (often long) transaction they stayed locked, and
+						// a battle saved in its own transaction afterwards waited 60s for them (Derby lock timeout).
+						final var responseBody = body;
+						requiresNewTransactionRunner.run(() -> imageService.shortenJson(responseBody));
 					} catch (Exception ignored) {
 					}
 
