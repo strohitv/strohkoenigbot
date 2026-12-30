@@ -18,7 +18,6 @@ import tv.strohi.twitch.strohkoenigbot.chatbot.spring.model.Target;
 import tv.strohi.twitch.strohkoenigbot.data.model.Account;
 import tv.strohi.twitch.strohkoenigbot.data.repository.AccountRepository;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.model.vs.Splatoon3VsInksightPlayerStats;
-import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.model.vs.Splatoon3VsResult;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.repo.vs.Splatoon3VsInksightPlayerStatsRepository;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.repo.vs.Splatoon3VsResultRepository;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.InksightReplay;
@@ -126,10 +125,8 @@ public class S3ReplayCodeLoader implements ScheduledService {
 			return cached;
 		}
 
-		var loaded = resultRepository.findAllByReplayCodeNotNullAndMmrLoadFailedFalseAndReplayJsonNull()
-			.stream()
-			.map(Splatoon3VsResult::getReplayCode)
-			.collect(Collectors.toUnmodifiableList());
+		// codes straight from the database, see findQueuedReplayCodes
+		var loaded = List.copyOf(resultRepository.findQueuedReplayCodes());
 
 		replayQueueLoadedAt = Instant.now();
 		cachedReplayQueue = loaded;

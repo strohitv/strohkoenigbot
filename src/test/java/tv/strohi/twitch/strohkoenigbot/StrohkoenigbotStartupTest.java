@@ -9,6 +9,7 @@ import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProc
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.DiscordBot;
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.TwitchBotClient;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.S3Downloader;
+import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.repo.vs.Splatoon3VsResultRepository;
 import tv.strohi.twitch.strohkoenigbot.utils.scheduling.SchedulingService;
 
 import java.util.List;
@@ -55,6 +56,12 @@ class StrohkoenigbotStartupTest {
 
 		assertEquals(List.of(), notExecuted);
 		assertTrue(executed > 0);
+	}
+
+	@Test
+	void runsTheReplayQueueQuery() {
+		// JPQL with "IS NULL" on a CLOB column: has to work on Derby, not only parse
+		assertEquals(List.of(), context.getBean(Splatoon3VsResultRepository.class).findQueuedReplayCodes());
 	}
 
 	@Test

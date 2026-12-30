@@ -28,6 +28,13 @@ public interface Splatoon3VsResultRepository extends CrudRepository<Splatoon3VsR
 	Optional<Splatoon3VsResult> findByReplayCodeAndMmrLoadFailedFalseAndReplayJsonNull(String replayCode);
 	List<Splatoon3VsResult> findAllByReplayCodeNotNullAndMmrLoadFailedFalseAndReplayJsonNull();
 
+	// Only the codes, read straight from the database: entity queries return battles the current session
+	// already holds, which can be outdated when their replay code was saved in another transaction.
+	@Query(value = "SELECT result.replayCode" +
+		" FROM splatoon_3_vs_result result" +
+		" WHERE result.replayCode IS NOT NULL AND result.mmrLoadFailed = false AND result.replayJson IS NULL")
+	List<String> findQueuedReplayCodes();
+
 	List<Splatoon3VsResult> findByApiId(String apiId);
 	List<Splatoon3VsResult> findByPlayedTimeBetween(Instant playedTimeStart, Instant playedTimeEnd);
 
