@@ -380,6 +380,13 @@ public class TwitchBotClient implements ScheduledService {
 			startTime,
 			startTime != null ? String.format(" (epoch milli: `%d`)", startTime.toEpochMilli()) : "");
 
+		// After a bot restart, the running stream is restored through this method with its saved start time.
+		// Its pauses must survive that, only a new stream starts without pauses.
+		final var restoresRunningStream = configurationRepository.findByConfigName(STREAM_START_CONFIG)
+			.map(Configuration::getConfigValue)
+			.filter(savedStart -> isSameStreamStart(savedStart, startTime))
+			.isPresent();
+
 		setWentLiveTime(startTime);
 
 		configurationRepository.deleteAll(configurationRepository.findAllByConfigName(PREVIOUS_STREAM_END_CONFIG));
@@ -420,7 +427,9 @@ public class TwitchBotClient implements ScheduledService {
 				.configValue(String.format("%d", wentLiveTime.toEpochMilli()))
 				.build());
 
-		configurationRepository.deleteAll(configurationRepository.findAllByConfigName(PREVIOUS_STREAM_PAUSE));
+		if (!restoresRunningStream) {
+			configurationRepository.deleteAll(configurationRepository.findAllByConfigName(PREVIOUS_STREAM_PAUSE));
+		}
 
 		ObsController.setIsLive(true);
 
@@ -454,12 +463,34 @@ public class TwitchBotClient implements ScheduledService {
 			.orElse(null);
 	}
 
-	public void triggerPause() {
-		var lastPause = configurationRepository.findAllByConfigName(PREVIOUS_STREAM_PAUSE).stream()
-			.reduce((a, b) -> b)
-			.orElse(null);
+	/**
+	 * @return true if the saved stream start (epoch milli) is the given start time, i.e. the running
+	 * stream is restored (e.g. after a bot restart) instead of a new one starting
+	 */
+	static boolean isSameStreamStart(String savedStartEpochMilli, Instant startTime) {
+		if (savedStartEpochMilli == null || startTime == null) {
+			return false;
+		}
 
-		if (lastPause == null || lastPause.getConfigValue().contains(";")) {
+		try {
+			return Long.parseLong(savedStartEpochMilli.trim()) == startTime.toEpochMilli();
+		} catch (NumberFormatException e) {
+			return false;
+		}
+	}
+
+	// Pauses are stored as "<start epoch milli>" while open and "<start>;<end>" once closed. The open one is
+	// searched directly: the database doesn't return the entries in a fixed order, so "the last entry"
+	// wasn't always the newest pause. synchronized, so two quick pause requests can't open two pauses.
+	private List<Configuration> findOpenPauses() {
+		return configurationRepository.findAllByConfigName(PREVIOUS_STREAM_PAUSE).stream()
+			.filter(pause -> !pause.getConfigValue().contains(";"))
+			.sorted(Comparator.comparing(pause -> Long.parseLong(pause.getConfigValue().trim())))
+			.collect(Collectors.toList());
+	}
+
+	public synchronized void triggerPause() {
+		if (findOpenPauses().isEmpty()) {
 			final var pauseStart = Instant.now();
 
 			logQueuer.infoQueue(log, "triggered pause at `%s` (epoch milli: `%d`)", pauseStart, pauseStart.toEpochMilli());
@@ -470,18 +501,27 @@ public class TwitchBotClient implements ScheduledService {
 		}
 	}
 
-	public void triggerUnpause() {
-		var lastPause = configurationRepository.findAllByConfigName(PREVIOUS_STREAM_PAUSE).stream()
-			.reduce((a, b) -> b)
-			.orElse(null);
+	public synchronized void triggerUnpause() {
+		final var openPauses = findOpenPauses();
 
-		if (lastPause != null && !lastPause.getConfigValue().contains(";")) {
+		if (!openPauses.isEmpty()) {
 			final var pauseEnd = Instant.now();
 
 			logQueuer.infoQueue(log, "triggered pause end at `%s` (epoch milli: `%d`)", pauseEnd, pauseEnd.toEpochMilli());
-			configurationRepository.save(lastPause.toBuilder()
-				.configValue(String.format("%s;%d", lastPause.getConfigValue(), pauseEnd.toEpochMilli()))
-				.build());
+
+			// normally there's exactly one. If several were left open, the earliest one ends now and the others
+			// end right where they started: overlapping pauses would be subtracted twice from the stream time.
+			final var closedPauses = new ArrayList<Configuration>();
+			for (int i = 0; i < openPauses.size(); i++) {
+				final var pause = openPauses.get(i);
+				final var end = i == 0 ? String.format("%d", pauseEnd.toEpochMilli()) : pause.getConfigValue().trim();
+
+				closedPauses.add(pause.toBuilder()
+					.configValue(String.format("%s;%s", pause.getConfigValue().trim(), end))
+					.build());
+			}
+
+			configurationRepository.saveAll(closedPauses);
 		}
 	}
 
