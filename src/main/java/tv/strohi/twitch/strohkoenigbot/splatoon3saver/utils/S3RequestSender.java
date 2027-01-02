@@ -42,6 +42,15 @@ public class S3RequestSender {
 	private final Map<Integer, Integer> responseCodes = new HashMap<>();
 
 	public String sendRequestAndParseGzippedJson(HttpClient client, HttpRequest request) {
+		return sendRequestAndParseGzippedJson(client, request, () -> {
+		});
+	}
+
+	/**
+	 * @param onUnauthorized called when SplatNet answers with 401, i.e. the tokens are expired. The caller
+	 *                       decides whether that's worth a message: this method only logs it.
+	 */
+	public String sendRequestAndParseGzippedJson(HttpClient client, HttpRequest request, Runnable onUnauthorized) {
 		String body = "";
 		int retryCount = 0;
 
@@ -83,7 +92,9 @@ public class S3RequestSender {
 				} else {
 					var sleepTime = 5000;
 					if (response.statusCode() == 401) {
-						logQueuer.infoQueue(logger, "Reset token duration because a 401 error was received.");
+						// only logged: with expired tokens every request ends here, a Discord message for each one was spam
+						logger.warn("Reset token duration because a 401 error was received.");
+						onUnauthorized.run();
 
 						var tokenExpirationConfig = configurationRepository.findByConfigName(S3TokenRefresher.SPLATNET_3_TOKEN_EXPIRATION_CONFIG_NAME)
 							.orElse(Configuration.builder().configName(S3TokenRefresher.SPLATNET_3_TOKEN_EXPIRATION_CONFIG_NAME).configValue(String.format("%d", Instant.now().getEpochSecond())).build());

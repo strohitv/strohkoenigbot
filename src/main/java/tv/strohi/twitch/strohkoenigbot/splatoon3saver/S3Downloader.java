@@ -696,6 +696,11 @@ public class S3Downloader implements ScheduledService {
 	}
 
 	private BattleResults parseBattleResultsSneakyThrow(String gameList) {
+		if (gameList == null) {
+			// the request failed (e.g. expired tokens, already reported), so there's no list this time
+			return null;
+		}
+
 		try {
 			return objectMapper.readValue(gameList, BattleResults.class);
 		} catch (JsonProcessingException e) {
@@ -712,7 +717,7 @@ public class S3Downloader implements ScheduledService {
 	}
 
 	private Stream<BattleResults.HistoryGroupsNodes> streamResults(BattleResults results) {
-		if (results != null) {
+		if (results != null && results.getData() != null) {
 			var unboxed = results.getData();
 			if (unboxed.getLatestBattleHistories() != null) {
 				return Arrays.stream(unboxed.getLatestBattleHistories().getHistoryGroups().getNodes());

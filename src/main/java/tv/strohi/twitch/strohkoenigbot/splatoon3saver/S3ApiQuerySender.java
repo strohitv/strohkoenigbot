@@ -27,8 +27,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.auth.S3Authenticator.SPLATOON3_WEBVIEWVERSION_CONFIG_NAME;
 
@@ -43,6 +45,9 @@ public class S3ApiQuerySender {
 
 	private final LogQueuer logQueuer;
 	private final ExceptionLogger exceptionLogger;
+
+	// only the first 401 and the first working request afterwards go to Discord, see S3TokenRejectionTracker
+	private final S3TokenRejectionTracker tokenRejectionTracker = new S3TokenRejectionTracker(Duration.ofMinutes(5));
 
 	public String queryS3Api(Account account, S3RequestKey key) {
 		return queryS3Api(account, key, null, null);
@@ -151,6 +156,11 @@ public class S3ApiQuerySender {
 	private String doRequest(String gToken, String bulletToken, String body) {
 		String result;
 
+		if (tokenRejectionTracker.isPaused(bulletToken, Instant.now())) {
+			logger.warn("Skipping SplatNet 3 request: its tokens were rejected with 401 less than {} minutes ago", tokenRejectionTracker.getPause().toMinutes());
+			return null;
+		}
+
 		String webViewVersion = configurationRepository.findAllByConfigName(SPLATOON3_WEBVIEWVERSION_CONFIG_NAME).stream()
 			.findFirst()
 			.map(Configuration::getConfigValue)
@@ -186,12 +196,25 @@ public class S3ApiQuerySender {
 		var stopWatch = new StopWatch();
 		stopWatch.start();
 
-		result = s3RequestSender.sendRequestAndParseGzippedJson(client, request);
+		var unauthorized = new AtomicBoolean(false);
+		result = s3RequestSender.sendRequestAndParseGzippedJson(client, request, () -> unauthorized.set(true));
 
 		stopWatch.stop();
 		logger.info("Request to NSA took {} ms. Body: {}", stopWatch.getTime(), body);
 
-		if (result == null) {
+		if (result != null) {
+			if (tokenRejectionTracker.onAccepted(bulletToken)) {
+				logQueuer.infoQueue(logger, "## SplatNet 3 requests work again");
+			}
+		} else if (unauthorized.get()) {
+			if (tokenRejectionTracker.onRejected(bulletToken, Instant.now())) {
+				logQueuer.infoQueue(logger,
+					"## SplatNet 3 tokens don't work anymore\nSplatNet answered with 401 (unauthorized), new tokens are needed. Until then, requests with these tokens are only tried again every %d minutes and further failures only go to the log. You'll get a message once requests work again.",
+					tokenRejectionTracker.getPause().toMinutes());
+			} else {
+				logger.warn("SplatNet 3 rejected the tokens again (401)");
+			}
+		} else {
 			logQueuer.infoQueue(logger, "S3ApiQuerySender could not fulfill request.");
 		}
 
