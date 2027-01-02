@@ -18,7 +18,7 @@ import java.util.stream.Collectors;
  * Abilities can be given as short names (the same as !find) or as full names without spaces.
  */
 public final class GearListFilter {
-	public static final String USAGE = "Usage: !listgear [head|clothes|shoes] [stars:5|3+|2-] [brand:zekko,forge] [main:rsu,ssu] [sub:ism] [sub:2ssu] [sub:empty]"
+	public static final String USAGE = "Usage: !gear [head|clothes|shoes] [stars:5|3+|2-] [brand:zekko,forge] [main:rsu,ssu] [sub:ism] [sub:2ssu] [sub:empty]"
 		+ " - abilities as short names (rsu, ssu, ism, iss, qr, qsj, scu, ss, spu, ...) or full names without spaces";
 
 	static final String EMPTY_SLOT = "Unknown";

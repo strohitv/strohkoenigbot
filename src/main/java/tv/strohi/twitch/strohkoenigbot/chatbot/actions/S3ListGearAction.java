@@ -10,6 +10,8 @@ import tv.strohi.twitch.strohkoenigbot.chatbot.actions.supertype.TriggerReason;
 import tv.strohi.twitch.strohkoenigbot.chatbot.actions.util.GearListFilter;
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.model.Attachment;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.S3NewGearChecker;
+import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.model.BuildFilter;
+import tv.strohi.twitch.strohkoenigbot.splatoon3saver.database.repo.BuildFilterRepository;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.inner.Gear;
 
 import java.nio.charset.StandardCharsets;
@@ -19,23 +21,25 @@ import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 /**
- * {@code !listgear [filters]}: lists the owned gear, filtered by stars, brand and abilities, see {@link GearListFilter}.
- * Not named "!gear...", because {@link S3FindBestGearPresetsAction} handles every message starting with "!gear".
+ * {@code !gear [filters]}: lists the owned gear, filtered by type, stars, brand and abilities, see {@link GearListFilter}.
+ * The saved !find presets used to be "!gear", they're {@link S3FindBestGearPresetsAction} "!preset" now.
  */
 @Component
 @RequiredArgsConstructor
 @Log4j2
 public class S3ListGearAction extends ChatAction {
-	public static final String COMMAND_NAME = "!listgear";
+	public static final String COMMAND_NAME = "!gear";
 
 	// longer Discord lists are sent as a file, Twitch cuts messages after 500 characters and can't send files
 	static final int MAX_DISCORD_MESSAGE_LENGTH = 2000;
 	private static final int MAX_TWITCH_LENGTH = 450;
 
 	private final S3NewGearChecker gearChecker;
+	private final BuildFilterRepository buildFilterRepository;
 
 	private Instant lastRefresh = Instant.EPOCH;
 
@@ -66,7 +70,9 @@ public class S3ListGearAction extends ChatAction {
 		try {
 			filter = GearListFilter.parse(arguments);
 		} catch (IllegalArgumentException e) {
-			args.getReplySender().send(e.getMessage());
+			args.getReplySender().send(findPresetName(arguments)
+				.map(preset -> String.format("'%s' is a preset, presets are run with %s %s now.", preset, S3FindBestGearPresetsAction.COMMAND_NAME, arguments))
+				.orElse(e.getMessage()));
 			return;
 		}
 
@@ -165,6 +171,21 @@ public class S3ListGearAction extends ChatAction {
 			.filter(byType::containsKey)
 			.forEach(heading -> result.put(heading, byType.get(heading)));
 		return result;
+	}
+
+	/**
+	 * Presets were run with "!gear [all] [grind] name" before they moved to !preset
+	 */
+	private Optional<String> findPresetName(String arguments) {
+		var name = arguments.toLowerCase().trim();
+		if (name.startsWith("all ")) {
+			name = name.substring("all ".length()).trim();
+		}
+		if (name.startsWith("grind ")) {
+			name = name.substring("grind ".length()).trim();
+		}
+
+		return buildFilterRepository.findByName(name).map(BuildFilter::getName);
 	}
 
 	/**

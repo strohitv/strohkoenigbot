@@ -19,6 +19,8 @@ import java.util.stream.StreamSupport;
 @Component
 @RequiredArgsConstructor
 public class S3FindBestGearPresetsAction extends ChatAction {
+	public static final String COMMAND_NAME = "!preset";
+
 	private final S3FindBestGearAction findBestGearAction;
 	private final BuildFilterRepository buildFilterRepository;
 
@@ -36,11 +38,11 @@ public class S3FindBestGearPresetsAction extends ChatAction {
 
 		message = message.toLowerCase().trim();
 
-		if (!message.startsWith("!gear")) {
+		if (!message.equals(COMMAND_NAME) && !message.startsWith(COMMAND_NAME + " ")) {
 			return;
 		}
 
-		message = message.substring("!gear".length()).trim();
+		message = message.substring(COMMAND_NAME.length()).trim();
 
 		if (message.startsWith("add ")) {
 			message = message.substring("add".length()).trim();
