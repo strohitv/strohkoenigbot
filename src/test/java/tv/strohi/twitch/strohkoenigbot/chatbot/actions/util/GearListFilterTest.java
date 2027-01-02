@@ -59,6 +59,18 @@ class GearListFilterTest {
 	}
 
 	@Test
+	void usesTheShortNamesOfTheRestOfTheBot() {
+		var gear = gear("HeadGear", "Cap", "Zekko", 3, "Special Saver", "Special Power Up", "Ink Recovery Up", "Sub Power Up");
+
+		assertEquals("Cap (Zekko) 3★ | main SPS | subs SPPU, REC, SUPU", GearListFilter.format(gear));
+		assertTrue(GearListFilter.parse("main:sps sub:sppu sub:rec sub:supu").matches(gear));
+
+		for (var otherName : List.of("main:ss", "sub:spu", "sub:iru", "sub:bru", "main:t", "main:cb", "main:ns", "main:h")) {
+			assertThrows(IllegalArgumentException.class, () -> GearListFilter.parse(otherName), otherName);
+		}
+	}
+
+	@Test
 	void everySubFilterHasToMatchWithItsCount() {
 		assertEquals(List.of(ZEKKO_RSU), matching(GearListFilter.parse("sub:2ssu")));
 		assertEquals(List.of(ZEKKO_RSU), matching(GearListFilter.parse("sub:ssu sub:ism")));

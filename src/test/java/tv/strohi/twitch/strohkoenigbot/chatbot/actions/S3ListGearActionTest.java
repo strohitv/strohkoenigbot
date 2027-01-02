@@ -40,23 +40,6 @@ class S3ListGearActionTest {
 		assertTrue(reply.endsWith("- Cap 199 (Zekko) 5★ | main RSU | subs -"), reply);
 	}
 
-	@Test
-	void twitchListMarksEveryType() {
-		var reply = S3ListGearAction.formatForTwitch(List.of(CAP, HAT, BOOTS), "no filters", 450);
-
-		assertEquals("3 gear (no filters):"
-				+ " [Head] Zekko Cap (Zekko) 5★ | main RSU | subs - || Zekko Hat (Zekko) 4★ | main RSU | subs -"
-				+ " [Shoes] Zekko Boots (Zekko) 3★ | main RSU | subs -",
-			reply);
-	}
-
-	@Test
-	void twitchListCountsWhatDidNotFit() {
-		var reply = S3ListGearAction.formatForTwitch(List.of(CAP, HAT, BOOTS), "no filters", 80);
-
-		assertEquals("3 gear (no filters): [Head] Zekko Cap (Zekko) 5★ | main RSU | subs - || +2 more (full list on Discord)", reply);
-	}
-
 	private static Gear gear(String typename, String name, int stars) {
 		var brand = new Brand();
 		brand.setName("Zekko");

@@ -15,11 +15,11 @@ import java.util.stream.Collectors;
  * - {@code sub:ism}, {@code sub:2ssu}, {@code sub:empty}: every sub filter has to match, the number is the
  * minimum count of that sub ability, "empty" is a free slot
  * <p>
- * Abilities can be given as short names (the same as !find) or as full names without spaces.
+ * Abilities can be given as the bot's short names ({@link AbilityShortNames}, the same as !find) or as full names without spaces.
  */
 public final class GearListFilter {
 	public static final String USAGE = "Usage: !gear [head|clothes|shoes] [stars:5|3+|2-] [brand:zekko,forge] [main:rsu,ssu] [sub:ism] [sub:2ssu] [sub:empty]"
-		+ " - abilities as short names (rsu, ssu, ism, iss, qr, qsj, scu, ss, spu, ...) or full names without spaces";
+		+ " - abilities as short names (rsu, ssu, ism, iss, rec, qr, qsj, scu, sps, sppu, supu, res, sru, ia, lde, og, ten, cbk, nin, hau, ti, rp, ad, sj, os, dr) or full names without spaces";
 
 	static final String EMPTY_SLOT = "Unknown";
 
@@ -40,8 +40,6 @@ public final class GearListFilter {
 		Map.entry("feet", "ShoesGear")
 	);
 
-	private static final Map<String, String> ABILITY_BY_SHORT_NAME = createShortNames();
-	private static final Map<String, String> SHORT_NAME_BY_ABILITY = createReverseShortNames();
 
 	private final Set<String> typenames = new LinkedHashSet<>();
 	private Integer minStars = null;
@@ -211,12 +209,12 @@ public final class GearListFilter {
 			return EMPTY_SLOT;
 		}
 
-		var byShortName = ABILITY_BY_SHORT_NAME.get(normalized);
+		var byShortName = AbilityShortNames.ALL.get(normalized);
 		if (byShortName != null) {
 			return byShortName;
 		}
 
-		return ABILITY_BY_SHORT_NAME.values().stream()
+		return AbilityShortNames.ALL.values().stream()
 			.filter(ability -> normalize(ability).equals(normalized))
 			.findFirst()
 			.orElseThrow(() -> new IllegalArgumentException(String.format("Unknown ability '%s'. %s", input, USAGE)));
@@ -326,59 +324,10 @@ public final class GearListFilter {
 			return "free";
 		}
 
-		return SHORT_NAME_BY_ABILITY.getOrDefault(ability, ability);
+		return Optional.ofNullable(AbilityShortNames.BY_ABILITY.get(ability)).map(name -> name.toUpperCase(Locale.ROOT)).orElse(ability);
 	}
 
 	private static String normalize(String text) {
 		return text == null ? "" : text.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
-	}
-
-	private static Map<String, String> createShortNames() {
-		var names = new LinkedHashMap<String, String>();
-		// the first short name of an ability is the one shown in the list
-		names.put("ism", "Ink Saver (Main)");
-		names.put("iss", "Ink Saver (Sub)");
-		names.put("iru", "Ink Recovery Up");
-		names.put("rec", "Ink Recovery Up");
-		names.put("rsu", "Run Speed Up");
-		names.put("ssu", "Swim Speed Up");
-		names.put("scu", "Special Charge Up");
-		names.put("ss", "Special Saver");
-		names.put("sps", "Special Saver");
-		names.put("spu", "Special Power Up");
-		names.put("sppu", "Special Power Up");
-		names.put("qr", "Quick Respawn");
-		names.put("qsj", "Quick Super Jump");
-		names.put("bru", "Sub Power Up");
-		names.put("supu", "Sub Power Up");
-		names.put("res", "Ink Resistance Up");
-		names.put("sru", "Sub Resistance Up");
-		names.put("ia", "Intensify Action");
-		// head
-		names.put("og", "Opening Gambit");
-		names.put("lde", "Last-Ditch Effort");
-		names.put("ten", "Tenacity");
-		names.put("t", "Tenacity");
-		names.put("cb", "Comeback");
-		names.put("cbk", "Comeback");
-		// clothing
-		names.put("ns", "Ninja Squid");
-		names.put("nin", "Ninja Squid");
-		names.put("hau", "Haunt");
-		names.put("h", "Haunt");
-		names.put("ti", "Thermal Ink");
-		names.put("rp", "Respawn Punisher");
-		names.put("ad", "Ability Doubler");
-		// shoes
-		names.put("sj", "Stealth Jump");
-		names.put("os", "Object Shredder");
-		names.put("dr", "Drop Roller");
-		return Collections.unmodifiableMap(names);
-	}
-
-	private static Map<String, String> createReverseShortNames() {
-		var reverse = new HashMap<String, String>();
-		ABILITY_BY_SHORT_NAME.forEach((shortName, ability) -> reverse.putIfAbsent(ability, shortName.toUpperCase(Locale.ROOT)));
-		return Map.copyOf(reverse);
 	}
 }

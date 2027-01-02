@@ -27,6 +27,7 @@ import java.util.stream.Collectors;
 /**
  * {@code !gear [filters]}: lists the owned gear, filtered by type, stars, brand and abilities, see {@link GearListFilter}.
  * The saved !find presets used to be "!gear", they're {@link S3FindBestGearPresetsAction} "!preset" now.
+ * Discord only: a gear list is far too long for Twitch chat.
  */
 @Component
 @RequiredArgsConstructor
@@ -34,9 +35,8 @@ import java.util.stream.Collectors;
 public class S3ListGearAction extends ChatAction {
 	public static final String COMMAND_NAME = "!gear";
 
-	// longer Discord lists are sent as a file, Twitch cuts messages after 500 characters and can't send files
+	// longer lists are sent as a file
 	static final int MAX_DISCORD_MESSAGE_LENGTH = 2000;
-	private static final int MAX_TWITCH_LENGTH = 450;
 
 	private final S3NewGearChecker gearChecker;
 	private final BuildFilterRepository buildFilterRepository;
@@ -45,7 +45,7 @@ public class S3ListGearAction extends ChatAction {
 
 	@Override
 	public EnumSet<TriggerReason> getCauses() {
-		return EnumSet.of(TriggerReason.ChatMessage, TriggerReason.PrivateMessage, TriggerReason.DiscordMessage, TriggerReason.DiscordPrivateMessage);
+		return EnumSet.of(TriggerReason.DiscordMessage, TriggerReason.DiscordPrivateMessage);
 	}
 
 	@Override
@@ -95,11 +95,6 @@ public class S3ListGearAction extends ChatAction {
 			return;
 		}
 
-		if (!args.getReplySender().isDiscordMessage()) {
-			args.getReplySender().send(formatForTwitch(matchingGear, filterText, MAX_TWITCH_LENGTH));
-			return;
-		}
-
 		var list = formatForDiscord(matchingGear, filterText);
 		if (list.length() <= MAX_DISCORD_MESSAGE_LENGTH) {
 			args.getReplySender().send(list);
@@ -119,42 +114,6 @@ public class S3ListGearAction extends ChatAction {
 		for (var group : groupByType(sortedGear).entrySet()) {
 			builder.append("\n### ").append(group.getKey());
 			group.getValue().forEach(gear -> builder.append("\n- ").append(GearListFilter.format(gear)));
-		}
-
-		return builder.toString();
-	}
-
-	/**
-	 * Twitch has no headings, so every type with at least one gear starts with "[Head]", "[Clothes]" or "[Shoes]".
-	 */
-	static String formatForTwitch(List<Gear> sortedGear, String filterText, int maxLength) {
-		var builder = new StringBuilder(String.format("%d gear (%s):", sortedGear.size(), filterText));
-		var shown = 0;
-		var full = false;
-
-		for (var group : groupByType(sortedGear).entrySet()) {
-			var heading = String.format(" [%s] ", group.getKey());
-			var first = true;
-
-			for (var gear : group.getValue()) {
-				var entry = (first ? heading : " || ") + GearListFilter.format(gear);
-				if (builder.length() + entry.length() > maxLength) {
-					full = true;
-					break;
-				}
-
-				builder.append(entry);
-				first = false;
-				shown++;
-			}
-
-			if (full) {
-				break;
-			}
-		}
-
-		if (shown < sortedGear.size()) {
-			builder.append(String.format(" || +%d more (full list on Discord)", sortedGear.size() - shown));
 		}
 
 		return builder.toString();

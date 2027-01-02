@@ -6,6 +6,7 @@ import tv.strohi.twitch.strohkoenigbot.chatbot.actions.supertype.ActionArgs;
 import tv.strohi.twitch.strohkoenigbot.chatbot.actions.supertype.ArgumentKey;
 import tv.strohi.twitch.strohkoenigbot.chatbot.actions.supertype.ChatAction;
 import tv.strohi.twitch.strohkoenigbot.chatbot.actions.supertype.TriggerReason;
+import tv.strohi.twitch.strohkoenigbot.chatbot.actions.util.AbilityShortNames;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.S3NewGearChecker;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.inner.Gear;
 import tv.strohi.twitch.strohkoenigbot.splatoon3saver.s3api.model.inner.GearPower;
@@ -35,25 +36,10 @@ public class S3FindBestGearAction extends ChatAction {
 		this.gearChecker = gearChecker;
 		this.exceptionLogger = exceptionLogger;
 
+		genericAbilities = AbilityShortNames.GENERIC;
+
+		// sendou.ink analyzer names -> short names
 		var abilities = new HashMap<String, String>();
-		abilities.put("ism", "Ink Saver (Main)");
-		abilities.put("iss", "Ink Saver (Sub)");
-		abilities.put("rec", "Ink Recovery Up");
-		abilities.put("rsu", "Run Speed Up");
-		abilities.put("ssu", "Swim Speed Up");
-		abilities.put("scu", "Special Charge Up");
-		abilities.put("sps", "Special Saver");
-		abilities.put("sppu", "Special Power Up");
-		abilities.put("qr", "Quick Respawn");
-		abilities.put("qsj", "Quick Super Jump");
-		abilities.put("supu", "Sub Power Up");
-		abilities.put("res", "Ink Resistance Up");
-		abilities.put("sru", "Sub Resistance Up");
-		abilities.put("ia", "Intensify Action");
-
-		genericAbilities = Map.copyOf(abilities);
-
-		abilities = new HashMap<>();
 		// head
 		abilities.put("t", "ten");
 		abilities.put("og", "og");
@@ -75,11 +61,11 @@ public class S3FindBestGearAction extends ChatAction {
 		// regular
 		abilities.put("ism", "ism");
 		abilities.put("iss", "iss");
-		abilities.put("iru", "iru");
+		abilities.put("iru", "rec");
 		abilities.put("rsu", "rsu");
 		abilities.put("ssu", "ssu");
 		abilities.put("scu", "scu");
-		abilities.put("ss", "ss");
+		abilities.put("ss", "sps");
 		abilities.put("spu", "sppu");
 		abilities.put("qr", "qr");
 		abilities.put("qsj", "qsj");
@@ -99,11 +85,12 @@ public class S3FindBestGearAction extends ChatAction {
 		return EnumSet.of(TriggerReason.ChatMessage, TriggerReason.PrivateMessage, TriggerReason.DiscordMessage, TriggerReason.DiscordPrivateMessage);
 	}
 
-	private final Map<String, String> headAbilities = Map.of("cbk", "Comeback", "lde", "Last-Ditch Effort", "ten", "Tenacity", "og", "Opening Gambit");
-	private final Map<String, String> clothesAbilities = Map.of("nin", "Ninja Squid", "hau", "Haunt", "ti", "Thermal Ink", "rp", "Respawn Punisher", "ad", "Ability Doubler");
-	private final Map<String, String> shoesAbilities = Map.of("sj", "Stealth Jump", "os", "Object Shredder", "dr", "Drop Roller");
+	private final Map<String, String> headAbilities = AbilityShortNames.HEAD;
+	private final Map<String, String> clothesAbilities = AbilityShortNames.CLOTHES;
+	private final Map<String, String> shoesAbilities = AbilityShortNames.SHOES;
 	private final Map<String, String> genericAbilities;
-	private final Map<String, String> sendouAbilities;
+	// package-private for the test which checks that every value is a short name of AbilityShortNames
+	final Map<String, String> sendouAbilities;
 
 	private final int exclusivePoints = 150;
 	private final int mainPoints = 100;
