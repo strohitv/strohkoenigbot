@@ -8,6 +8,9 @@ import tv.strohi.twitch.strohkoenigbot.chatbot.actions.supertype.ArgumentKey;
 import tv.strohi.twitch.strohkoenigbot.chatbot.actions.supertype.TriggerReason;
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.DiscordBot;
 import tv.strohi.twitch.strohkoenigbot.chatbot.spring.TwitchMessageSender;
+import tv.strohi.twitch.strohkoenigbot.chatbot.spring.model.Attachment;
+
+import java.util.List;
 
 @RequiredArgsConstructor
 public class TwitchDiscordMessageSender {
@@ -22,6 +25,13 @@ public class TwitchDiscordMessageSender {
 	}
 
 	public void send(String message) {
+		send(message, List.of());
+	}
+
+	/**
+	 * @param attachments files for Discord, Twitch can't send files so they're left out there
+	 */
+	public void send(String message, List<Attachment> attachments) {
 		switch (args.getReason()) {
 			case ChatMessage:
 				messageSender.reply(
@@ -38,12 +48,13 @@ public class TwitchDiscordMessageSender {
 				messageSender.replyPrivate(args.getUserId(), message);
 				break;
 			case DiscordPrivateMessage:
-				discordBot.sendPrivateMessage(Long.parseLong(args.getUserId()), message);
+				discordBot.sendPrivateMessage(Long.parseLong(args.getUserId()), message, attachments);
 				break;
 			case DiscordMessage:
 				discordBot.reply(message,
 					(TextChannel) args.getArguments().get(ArgumentKey.ChannelObject),
-					(Snowflake) args.getArguments().get(ArgumentKey.MessageNonce));
+					(Snowflake) args.getArguments().get(ArgumentKey.MessageNonce),
+					attachments);
 				break;
 			default:
 				break;

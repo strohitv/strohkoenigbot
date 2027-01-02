@@ -625,6 +625,10 @@ public class DiscordBot {
 	}
 
 	public void reply(String message, TextChannel channel, Snowflake reference) {
-		sendMessage(channel, message, reference, List.of());
+		reply(message, channel, reference, List.of());
+	}
+
+	public void reply(String message, TextChannel channel, Snowflake reference, List<Attachment> attachments) {
+		sendMessage(channel, message, reference, attachments);
 	}
 }
